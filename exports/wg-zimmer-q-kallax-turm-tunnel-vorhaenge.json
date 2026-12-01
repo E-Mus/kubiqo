@@ -1,0 +1,641 @@
+{
+  "format": "wg-zimmer-planner",
+  "version": 1,
+  "exportedAt": "2026-11-28T16:42:27.876Z",
+  "room": {
+    "name": "WG-Zimmer",
+    "polygon": [
+      [
+        0,
+        0
+      ],
+      [
+        357.4,
+        0
+      ],
+      [
+        357.4,
+        435
+      ],
+      [
+        263,
+        522
+      ],
+      [
+        23,
+        522
+      ],
+      [
+        23,
+        457
+      ],
+      [
+        10,
+        457
+      ],
+      [
+        10,
+        431
+      ],
+      [
+        0,
+        431
+      ]
+    ],
+    "wallLabels": [
+      "Balkonwand (außen)",
+      "Rechte lange Wand",
+      "Eingangsschräge",
+      "Untere kurze Wand",
+      "Versatz 65",
+      "Versatz 13",
+      "Versatz 26",
+      "Versatz 10",
+      "Linke lange Wand"
+    ],
+    "ceilingHeight": 302,
+    "exteriorSegments": [
+      0
+    ],
+    "wallThickness": {
+      "exterior": 40,
+      "interior": 12
+    },
+    "windowWall": {
+      "segment": 0,
+      "chain": [
+        {
+          "kind": "wall",
+          "length": 20.5
+        },
+        {
+          "kind": "window",
+          "length": 119.5
+        },
+        {
+          "kind": "wall",
+          "length": 53.5
+        },
+        {
+          "kind": "balconyDoor",
+          "length": 127.5
+        },
+        {
+          "kind": "wall",
+          "length": 46.5
+        }
+      ],
+      "reconcile": "scaleWalls"
+    },
+    "window": {
+      "sillHeight": 85,
+      "height": 190,
+      "frameWidth": 6,
+      "leafCount": 2,
+      "transomHeight": 45,
+      "transomLeafCount": 2,
+      "openAngle": 90,
+      "boxDepth": 22,
+      "outerOpensOutward": false
+    },
+    "balconyDoor": {
+      "height": 275,
+      "thresholdHeight": 4,
+      "frameWidth": 6,
+      "leafCount": 2,
+      "openAngle": 90,
+      "transomHeight": 50,
+      "transomLeafCount": 2,
+      "double": true,
+      "outerOpensOutward": false
+    },
+    "entryDoor": {
+      "segment": 2,
+      "width": 86,
+      "height": 210,
+      "offset": null,
+      "hinge": "start",
+      "openAngle": 90
+    },
+    "balcony": {
+      "depth": 120,
+      "railingHeight": 100,
+      "overhang": 20,
+      "fullWidth": true
+    },
+    "floor": {
+      "finish": "paintedRed",
+      "wear": 0.35
+    },
+    "measured": [
+      {
+        "label": "Raumbreite Balkonseite",
+        "kind": "segment",
+        "segment": 0,
+        "value": 357.4
+      },
+      {
+        "label": "Rechte lange Wand",
+        "kind": "segment",
+        "segment": 1,
+        "value": 435
+      },
+      {
+        "label": "Abgeschrägter Eingangsbereich",
+        "kind": "segment",
+        "segment": 2,
+        "value": 135
+      },
+      {
+        "label": "Untere kurze Wand",
+        "kind": "segment",
+        "segment": 3,
+        "value": 240
+      },
+      {
+        "label": "Linker Versatz 65",
+        "kind": "segment",
+        "segment": 4,
+        "value": 65
+      },
+      {
+        "label": "Linker Versatz 13",
+        "kind": "segment",
+        "segment": 5,
+        "value": 13
+      },
+      {
+        "label": "Linker Versatz 26",
+        "kind": "segment",
+        "segment": 6,
+        "value": 26
+      },
+      {
+        "label": "Linker Versatz 10",
+        "kind": "segment",
+        "segment": 7,
+        "value": 10
+      },
+      {
+        "label": "Linke lange Wand",
+        "kind": "segment",
+        "segment": 8,
+        "value": 431
+      },
+      {
+        "label": "Maximale Raumtiefe",
+        "kind": "depth",
+        "value": 522
+      }
+    ],
+    "orientation": {
+      "balconyAzimuth": 180,
+      "latitude": 51
+    },
+    "floorLevelAboveGround": 600
+  },
+  "plan": {
+    "version": 1,
+    "name": "Q · Kallax-Turm & Tunnel",
+    "origin": "Q",
+    "items": [
+      {
+        "id": "desk-1",
+        "type": "desk",
+        "name": "Schreibtisch (Eiche)",
+        "x": 0.8,
+        "z": 0.465,
+        "y": 0,
+        "rot": 0,
+        "params": {
+          "height": 0.74,
+          "width": 1.6,
+          "depth": 0.91,
+          "topThickness": 0.026,
+          "legInset": 0.18,
+          "frameColor": "blackMetal",
+          "monitors": 2,
+          "monitorSize": 27,
+          "monitorAngle": 14,
+          "monitorElevation": 0.1,
+          "monitorDistance": 0.2,
+          "pc": "floorRight",
+          "keyboard": true,
+          "deskMat": true,
+          "underShelf": "back",
+          "underShelfCols": 3,
+          "underShelfOffset": 0,
+          "underShelfColor": "whiteLacquer",
+          "underShelfBoxes": true
+        },
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "officeChair-2",
+        "type": "officeChair",
+        "name": "Bürostuhl",
+        "x": 0.8,
+        "z": 1.24,
+        "y": 0,
+        "rot": 3.141592653589793,
+        "params": {
+          "seatHeight": 0.48,
+          "color": "mesh_black"
+        },
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "loftBed-3",
+        "type": "loftBed",
+        "name": "Hochbett (Buche)",
+        "x": 1.38,
+        "z": 4.405,
+        "y": 0,
+        "rot": 3.141592653589793,
+        "params": {
+          "length": 2.3,
+          "width": 1.63,
+          "mattressTop": 2.12,
+          "mattressThickness": 0.18,
+          "slatHeight": 0.06,
+          "boardThickness": 0.022,
+          "mattressLength": 2,
+          "mattressWidth": 1.4,
+          "postWidth": 0.12,
+          "postDepth": 0.08,
+          "beamHeight": 0.12,
+          "beamThickness": 0.08,
+          "braceLength": 0.45,
+          "bracesLong": true,
+          "bracesShort": true,
+          "ladderStyle": "barrier",
+          "ladderSide": "front",
+          "ladderPos": "custom",
+          "ladderOffset": -0.37,
+          "ladderStandoff": 0.445,
+          "barrierLength": 2,
+          "barrierHeight": 1,
+          "ladderWidth": 0.45,
+          "ladderAngle": 12,
+          "nightShelf": "headInside",
+          "nightShelfDepth": 0.25,
+          "nightShelfOverhang": 0.08,
+          "nightDecor": true,
+          "upperFront": "open",
+          "upperBack": "open",
+          "upperLeft": "open",
+          "upperRight": "open",
+          "upperBoardStyle": "horizontal",
+          "upperBoardMaterial": "beech",
+          "privacyHeight": 0.35,
+          "upperCurtainFabric": "curtain_linen",
+          "upperCurtainClosed": 0.5,
+          "lowerFront": "open",
+          "lowerBack": "shelf",
+          "lowerLeft": "open",
+          "lowerRight": "open",
+          "lowerBoardStyle": "vertical",
+          "lowerBoardMaterial": "weatheredWood",
+          "lowerCurtainFabric": "curtain_velvet",
+          "lowerCurtainClosed": 0.4,
+          "shelfCount": 5,
+          "shelfFrom": 0.3,
+          "shelfTo": 1.6,
+          "shelfLevels": "",
+          "lowerFrontSpan": "full",
+          "lowerBackSpan": "head",
+          "lowerSpanLen": 0.5,
+          "shelfDepth": 0.28,
+          "shelfDividers": 0,
+          "shelfMaterial": "beech",
+          "shelfFill": true,
+          "shelfFillStyle": "books",
+          "lowerFrontFill": "same",
+          "fairyLights": "frame",
+          "fairyColor": "warm",
+          "fairyPattern": "steady",
+          "fairySpeed": 0.6,
+          "fairyBrightness": 100,
+          "underGlow": "none",
+          "underGlowBrightness": 100,
+          "headEnd": "right",
+          "bedding": "linen_white"
+        },
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "kallax-4",
+        "type": "kallax",
+        "name": "IKEA KALLAX 4 × 4",
+        "x": 2.072,
+        "z": 3.385,
+        "y": 0,
+        "rot": 3.141592653589793,
+        "params": {
+          "cols": 4,
+          "rows": 4,
+          "depth": 0.39,
+          "color": "whiteLacquer",
+          "boxes": true
+        },
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "kallax-5",
+        "type": "kallax",
+        "name": "IKEA KALLAX 2 × 4 (vor der Diele)",
+        "x": 3.187,
+        "z": 3.385,
+        "y": 0,
+        "rot": 3.141592653589793,
+        "params": {
+          "cols": 2,
+          "rows": 4,
+          "depth": 0.39,
+          "color": "whiteLacquer",
+          "boxes": true
+        },
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "kallax-6",
+        "type": "kallax",
+        "name": "IKEA KALLAX 4 × 2 (oben)",
+        "x": 2.072,
+        "z": 3.385,
+        "y": 1.466,
+        "rot": 3.141592653589793,
+        "params": {
+          "cols": 4,
+          "rows": 2,
+          "depth": 0.39,
+          "color": "whiteLacquer",
+          "boxes": false
+        },
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "kallax-7",
+        "type": "kallax",
+        "name": "IKEA KALLAX 2 × 2 (oben)",
+        "x": 3.187,
+        "z": 3.385,
+        "y": 1.466,
+        "rot": 3.141592653589793,
+        "params": {
+          "cols": 2,
+          "rows": 2,
+          "depth": 0.39,
+          "color": "whiteLacquer",
+          "boxes": false
+        },
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "clothesRack-8",
+        "type": "clothesRack",
+        "name": "IKEA MULIG (Ankleide unterm Bett)",
+        "x": 1.38,
+        "z": 4.97,
+        "y": 0,
+        "rot": 3.141592653589793,
+        "params": {
+          "width": 0.99,
+          "depth": 0.46,
+          "height": 1.52,
+          "color": "whiteMetal",
+          "fill": true
+        },
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "platform-9",
+        "type": "platform",
+        "name": "Loftnetz über der Tür",
+        "x": 3.052,
+        "z": 4.41,
+        "y": 0,
+        "rot": 0,
+        "params": {
+          "width": 1.04,
+          "depth": 1.62,
+          "topHeight": 2.35,
+          "chamfer": "frontRight",
+          "chamferX": 0.94,
+          "chamferZ": 0.87,
+          "postBackLeft": false,
+          "postBackRight": false,
+          "postFrontLeft": false,
+          "postFrontRight": false,
+          "braces": true,
+          "ledgers": true,
+          "surface": "chill",
+          "fairy": true,
+          "construction": "net",
+          "netSag": 0.06,
+          "netMesh": 0.1,
+          "netColor": "cableBlack",
+          "plateThickness": 0.042,
+          "plateMaterial": "pine",
+          "plateOverlap": 0,
+          "plateRoomBeam": true,
+          "plateBedBeam": true,
+          "plateBackrest": false,
+          "plateHanger": false,
+          "ladder": "none",
+          "ladderX": 0,
+          "postShelves": false,
+          "postShelfLevels": "40, 80, 120, 155",
+          "postShelfDepth": 0.2,
+          "postShelfMaterial": "weatheredWood",
+          "closet": "none",
+          "closetWhere": "extend",
+          "closetDepth": 0.55,
+          "closetOpen": "entry",
+          "closetFront": "curtain",
+          "closetFabric": "curtain_tarpBlue",
+          "closetClosed": 0.85,
+          "closetPanel": "formwork",
+          "closetBackShelf": true,
+          "closetFill": true,
+          "closetExtend": 0,
+          "closetExtendSide": "left",
+          "closetExtendHeight": 2.52,
+          "closetStepLen": 0,
+          "closetStepHeight": 2.12,
+          "closetLadder": true
+        },
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "couch-10",
+        "type": "couch",
+        "name": "Eckcouch",
+        "x": 3.0039999999999996,
+        "z": 1.89,
+        "y": 0,
+        "rot": -1.5707963267948966,
+        "params": {
+          "shape": "L",
+          "width": 2.5,
+          "depth": 1.1,
+          "seatHeight": 0.4,
+          "backHeight": 0.72,
+          "chaiseSide": "right",
+          "chaiseLength": 1.3,
+          "chaiseWidth": 1.05,
+          "arms": "slim",
+          "fabric": "fabric_boucle",
+          "accent": "fabric_rust"
+        },
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "windowCurtain-11",
+        "type": "windowCurtain",
+        "name": "Vorhang vor Bett & Netz (ganze Raumbreite)",
+        "x": 1.787,
+        "z": 3.55,
+        "y": 0,
+        "rot": 0,
+        "params": {
+          "width": 3.57,
+          "rodHeight": 2.97,
+          "dropTo": "custom",
+          "bottomHeight": 2.25,
+          "ceilingTrack": true,
+          "closed": 0.85,
+          "fabric": "curtain_velvet",
+          "split": true
+        },
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "windowCurtain-12",
+        "type": "windowCurtain",
+        "name": "Vorhang zwischen Bett & Netz",
+        "x": 2.485,
+        "z": 4.41,
+        "y": 0,
+        "rot": 1.5707963267948966,
+        "params": {
+          "width": 1.62,
+          "rodHeight": 2.97,
+          "dropTo": "custom",
+          "bottomHeight": 2.14,
+          "ceilingTrack": true,
+          "closed": 0.6,
+          "fabric": "curtain_velvet",
+          "split": false
+        },
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "rug-13",
+        "type": "rug",
+        "name": "Teppich",
+        "x": 1.95,
+        "z": 1.75,
+        "y": 0,
+        "rot": -1.5707963267948966,
+        "params": {
+          "shape": "rect",
+          "width": 1.9,
+          "depth": 1.3,
+          "color": "rug_cream"
+        },
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "screen-14",
+        "type": "screen",
+        "name": "Projektionsfläche",
+        "x": 0.003,
+        "z": 1.8,
+        "y": 0,
+        "rot": 1.5707963267948966,
+        "params": {
+          "width": 2.3,
+          "aspect": "16:9",
+          "bottomHeight": 0.9,
+          "style": "paint"
+        },
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "crateShelf-15",
+        "type": "crateShelf",
+        "name": "Obstkisten",
+        "x": 0.22,
+        "z": 2.72,
+        "y": 0,
+        "rot": 1.5707963267948966,
+        "params": {
+          "cols": 4,
+          "rows": 2,
+          "crateLength": 0.4,
+          "crateHeight": 0.3,
+          "crateDepth": 0.4,
+          "jitter": true,
+          "painted": true,
+          "fill": true,
+          "seed": 51
+        },
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "projector-16",
+        "type": "projector",
+        "name": "Beamer Epson EH-TW4400",
+        "x": 3.35,
+        "z": 1.8,
+        "y": 0,
+        "rot": -1.5707963267948966,
+        "params": {
+          "model": "tw4400",
+          "mount": "ceiling",
+          "ceilingDrop": 0.25,
+          "throwMin": 1.35,
+          "throwMax": 2.87,
+          "lensShiftV": 96,
+          "lensShiftH": 47,
+          "autoAim": true,
+          "color": "blackMetal"
+        },
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "plant-17",
+        "type": "plant",
+        "name": "Pflanze",
+        "x": 3.35,
+        "z": 0.3,
+        "y": 0,
+        "rot": 0,
+        "params": {
+          "height": 1.2,
+          "spread": 0.45
+        },
+        "visible": true,
+        "locked": false
+      }
+    ]
+  },
+  "variants": []
+}

@@ -1,0 +1,23 @@
+{
+  "name": "wg-zimmer-3d-planner",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "check": "tsc --noEmit",
+    "validate": "tsx scripts/validate-layouts.ts",
+    "plate": "tsx scripts/plate-calc.ts"
+  },
+  "dependencies": {
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.180.0",
+    "tsx": "^4.23.15",
+    "typescript": "5.7",
+    "vite": "^6.4.6"
+  }
+}

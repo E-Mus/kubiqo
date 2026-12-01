@@ -1,0 +1,320 @@
+import type { Settings, ToolMode, ViewMode } from '../core/types';
+import { Planner } from '../scene/Planner';
+import { PRESETS } from '../layouts/presets';
+import { clear, h, icon } from './dom';
+import { I } from './icons';
+import { LeftPanel } from './LeftPanel';
+import { PropertiesPanel } from './Properties';
+import { AnalysisPanel } from './AnalysisPanel';
+import { openCompare, openSaveDialog } from './Compare';
+
+export class App {
+  planner!: Planner;
+  private root: HTMLElement;
+  private toolbar = h('header', { class: 'toolbar' });
+  private status = h('footer', { class: 'statusbar' });
+  private viewportEl = h('div', { class: 'viewport' });
+  private leftWrap = h('aside', { class: 'sidebar left-side' });
+  private rightWrap = h('aside', { class: 'sidebar right-side' });
+  private rightTabs = h('div', { class: 'tabs' });
+  private rightBody = h('div', { class: 'panel-body' });
+  private rightTab: 'props' | 'analysis' = 'analysis';
+  private toastEl = h('div', { class: 'toasts' });
+  private viewButtons = new Map<ViewMode, HTMLButtonElement>();
+  private toolButtons = new Map<ToolMode, HTMLButtonElement>();
+  private toggleButtons: { key: keyof Settings; el: HTMLButtonElement }[] = [];
+  private variantSelect = h('select', { class: 'variant-select', title: 'Einrichtungsvariante laden' }) as HTMLSelectElement;
+  private undoBtn!: HTMLButtonElement;
+  private redoBtn!: HTMLButtonElement;
+  private cursorEl = h('span', { class: 'st-cursor' }, '–');
+  private selEl = h('span', { class: 'st-sel' });
+  private sumEl = h('span', { class: 'st-sum' });
+  private hintEl = h('span', { class: 'st-hint' });
+  private viewHud = h('div', { class: 'view-hud' });
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+    root.append(
+      this.toolbar,
+      h('main', { class: 'workspace' }, this.leftWrap, h('section', { class: 'center' }, this.viewportEl, this.viewHud), this.rightWrap),
+      this.status,
+      this.toastEl,
+    );
+    this.planner = new Planner(this.viewportEl);
+    const p = this.planner;
+    (window as unknown as { planner: Planner }).planner = p; // für die Browser-Konsole
+    const left = new LeftPanel(p, () => openCompare(p), () => openSaveDialog(p));
+    this.leftWrap.append(left.el);
+    const props = new PropertiesPanel(p);
+    const analysis = new AnalysisPanel(p);
+    this.rightWrap.append(this.rightTabs, this.rightBody);
+    const renderRight = () => {
+      clear(this.rightTabs);
+      const errs = p.report?.warnings.filter((w) => w.severity === 'error').length ?? 0;
+      this.rightTabs.append(
+        h('button', { class: `tab ${this.rightTab === 'props' ? 'active' : ''}`, onclick: () => { this.rightTab = 'props'; renderRight(); } }, icon(I.sliders), h('span', null, 'Eigenschaften')),
+        h('button', { class: `tab ${this.rightTab === 'analysis' ? 'active' : ''}`, onclick: () => { this.rightTab = 'analysis'; renderRight(); } }, icon(I.check), h('span', null, 'Analyse'), errs ? h('span', { class: 'tab-badge' }, String(errs)) : null),
+      );
+      clear(this.rightBody);
+      this.rightBody.append(this.rightTab === 'props' ? props.el : analysis.el);
+    };
+    p.on('selection', (id) => { if (id) { this.rightTab = 'props'; renderRight(); } });
+    p.on('analysis', () => renderRight());
+    renderRight();
+
+    this.buildToolbar();
+    this.bindStatus();
+    p.on('toast', (t) => this.toast(t.text, t.kind));
+    p.on('view', () => this.syncToolbar());
+    p.on('tool', () => this.syncToolbar());
+    p.on('settings', () => this.syncToolbar());
+    p.on('history', (hs) => { this.undoBtn.disabled = !hs.canUndo; this.redoBtn.disabled = !hs.canRedo; });
+    p.on('plan', () => this.syncVariantSelect());
+    p.on('variants', () => this.syncVariantSelect());
+    this.syncToolbar();
+    this.undoBtn.disabled = true;
+    this.redoBtn.disabled = true;
+    this.syncVariantSelect();
+    this.applyCollapse();
+    if (p.report) p.emit('analysis', p.report);
+    window.addEventListener('keydown', (e) => {
+      if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+      if (e.key === '?') this.showHelp();
+    });
+  }
+
+  private buildToolbar() {
+    const p = this.planner;
+    const tb = this.toolbar;
+    const btn = (svg: string, title: string, on: () => void, cls = '') => h('button', { class: `tb-btn ${cls}`, title, onclick: on }, icon(svg)) as HTMLButtonElement;
+    const group = (...els: Node[]) => h('div', { class: 'tb-group' }, ...els);
+
+    const brand = h('div', { class: 'brand' }, h('span', { class: 'logo', html: '<svg viewBox="0 0 32 32" width="20" height="20"><rect width="32" height="32" rx="7" fill="#2a2a2d"/><path d="M8 23V12l8-5 8 5v11" fill="none" stroke="#e8c79a" stroke-width="2.4" stroke-linejoin="round"/><path d="M12 23v-6h8v6" fill="none" stroke="#e8c79a" stroke-width="2"/></svg>' }), h('div', null, h('b', null, 'WG-Zimmer'), h('span', null, 'Interior Planner')));
+
+    this.variantSelect.addEventListener('change', () => {
+      const v = this.variantSelect.value;
+      if (v.startsWith('preset:')) p.loadPreset(v.slice(7));
+      else if (v.startsWith('saved:')) p.loadVariant(v.slice(6));
+    });
+    const variants = group(
+      this.variantSelect,
+      btn(I.save, 'Variante speichern', () => openSaveDialog(p)),
+      btn(I.columns, 'Varianten vergleichen', () => openCompare(p)),
+    );
+
+    const views: [ViewMode, string, string][] = [
+      ['perspective', I.persp, 'Perspektive / Orbit (1)'],
+      ['top', I.top, 'Draufsicht orthografisch (2)'],
+      ['iso', I.iso, 'Isometrische Architekturansicht (3)'],
+      ['walk', I.walk, 'Begehen: WASD + Maus ziehen (4)'],
+      ['desk', I.desk, 'Sitzperspektive Schreibtisch (5)'],
+      ['couch', I.sofa, 'Sitzperspektive Couch (6)'],
+      ['bed', I.bed, 'Liegeperspektive Hochbett (7)'],
+    ];
+    const viewGroup = group(...views.map(([m, svg, t]) => {
+      const b = btn(svg, t, () => p.setView(m));
+      this.viewButtons.set(m, b);
+      return b;
+    }));
+
+    const tools: [ToolMode, string, string][] = [
+      ['select', I.cursor, 'Auswählen & Ziehen (V)'],
+      ['move', I.move, 'Verschieben mit Gizmo (G)'],
+      ['rotate', I.rotate, 'Drehen mit Gizmo (E) · R = 15°'],
+      ['measure', I.ruler, 'Messen (M) · Shift = achsparallel'],
+    ];
+    const toolGroup = group(...tools.map(([m, svg, t]) => {
+      const b = btn(svg, t, () => p.setTool(m));
+      this.toolButtons.set(m, b);
+      return b;
+    }));
+
+    const toggles: [keyof Settings, string, string][] = [
+      ['gridVisible', I.grid, 'Zentimeterraster'],
+      ['wallSnap', I.magnet, 'An Wänden einrasten'],
+      ['showDimensions', I.dims, 'Abstände zu Wänden/Möbeln'],
+      ['showCollisions', I.box, 'Kollisionen hervorheben'],
+      ['showSwingZones', I.zones, 'Öffnungsbereiche Fenster/Türen/Schrank'],
+      ['showBeam', I.beam, 'Projektionskegel'],
+      ['showSightlines', I.eye, 'Sichtachsen Couch/Bett'],
+      ['showHeatmap', I.heat, 'Laufweg-Heatmap'],
+      ['showPaths', I.path, 'Wege von der Tür'],
+    ];
+    const toggleGroup = group(...toggles.map(([k, svg, t]) => {
+      const b = btn(svg, t, () => p.setSettings({ [k]: !p.settings[k] } as Partial<Settings>));
+      this.toggleButtons.push({ key: k, el: b });
+      return b;
+    }));
+    const openAll = btn(I.window, 'Fenster & Türen öffnen/schließen', () => {
+      const s = p.settings;
+      const open = !(s.openWindowInner && s.openBalconyDoor && s.openEntryDoor && s.openTransoms);
+      p.setSettings({ openWindowInner: open, openWindowOuter: open, openBalconyDoor: open, openEntryDoor: open, openTransoms: open });
+    });
+    const cinema = btn(I.film, 'Kinomodus (C)', () => p.setSettings({ cinema: !p.settings.cinema }));
+    const light = btn(I.bulb, 'Raumbeleuchtung', () => p.setSettings({ artificialLight: !p.settings.artificialLight }));
+    const whiteBtn = btn(I.model, 'White Model ⇄ Farbe', () => p.setSettings({ visualMode: p.settings.visualMode === 'white' ? 'color' : 'white' }));
+    this.whiteBtn = whiteBtn as HTMLButtonElement;
+    this.toggleButtons.push({ key: 'cinema', el: cinema }, { key: 'artificialLight', el: light });
+    (openAll as HTMLButtonElement).dataset.k = 'openAll';
+
+    this.undoBtn = btn(I.undo, 'Rückgängig (⌘Z)', () => p.undo());
+    this.redoBtn = btn(I.redo, 'Wiederholen (⇧⌘Z)', () => p.redo());
+
+    const file = h('input', { type: 'file', accept: '.json,application/json', style: { display: 'none' } }) as HTMLInputElement;
+    file.addEventListener('change', async () => {
+      const f = file.files?.[0];
+      if (f) p.importJSON(await f.text());
+      file.value = '';
+    });
+
+    tb.append(
+      group(btn(I.panelLeft, 'Linke Seitenleiste', () => this.toggleSide('left'), 'side-left')),
+      brand,
+      variants,
+      viewGroup,
+      toolGroup,
+      toggleGroup,
+      group(openAll, light, cinema, whiteBtn),
+      group(this.undoBtn, this.redoBtn),
+      h('div', { class: 'tb-spacer' }),
+      group(
+        btn(I.upload, 'JSON importieren', () => file.click()),
+        btn(I.download, 'JSON exportieren', () => p.exportJSON()),
+        btn(I.camera, 'Screenshot (PNG)', () => p.screenshot()),
+        btn(I.info, 'Tastenkürzel (?)', () => this.showHelp()),
+        file,
+      ),
+      group(btn(I.panelRight, 'Rechte Seitenleiste', () => this.toggleSide('right'), 'side-right')),
+    );
+    this.openAllBtn = openAll;
+  }
+  private openAllBtn!: HTMLButtonElement;
+  private whiteBtn!: HTMLButtonElement;
+
+  private syncToolbar() {
+    const p = this.planner;
+    for (const [m, b] of this.viewButtons) b.classList.toggle('active', p.rig.mode === m);
+    for (const [m, b] of this.toolButtons) b.classList.toggle('active', p.tool === m);
+    for (const { key, el } of this.toggleButtons) el.classList.toggle('active', !!p.settings[key]);
+    const s = p.settings;
+    this.openAllBtn.classList.toggle('active', s.openWindowInner && s.openBalconyDoor && s.openEntryDoor && s.openTransoms);
+    this.root.classList.toggle('cinema', s.cinema);
+    this.whiteBtn?.classList.toggle('active', s.visualMode === 'white');
+    this.updateHud();
+    this.updateHint();
+  }
+
+  private syncVariantSelect() {
+    const p = this.planner;
+    clear(this.variantSelect);
+    const og1 = h('optgroup', { label: 'Einrichtungskonzepte' }, ...PRESETS.map((pr) => h('option', { value: `preset:${pr.id}` }, `${pr.letter} · ${pr.name}`)));
+    const og2 = h('optgroup', { label: 'Gespeichert' }, ...p.variants.map((v) => h('option', { value: `saved:${v.id}` }, v.name)));
+    const cur = h('option', { value: 'current', disabled: true }, `● ${p.plan.name}`);
+    this.variantSelect.append(cur, og1);
+    if (p.variants.length) this.variantSelect.append(og2);
+    this.variantSelect.value = 'current';
+  }
+
+  private updateHud() {
+    const p = this.planner;
+    const labels: Record<ViewMode, string> = {
+      perspective: 'Perspektive · Linke Maus drehen · Rechte Maus verschieben · Rad zoomen',
+      top: 'Draufsicht · Ziehen verschiebt die Ansicht · Rad zoomt',
+      iso: 'Isometrie · Linke Maus drehen · Rechte Maus verschieben',
+      walk: 'Begehen · WASD/Pfeile laufen · Shift schneller · Maus ziehen = umsehen',
+      desk: 'Am Schreibtisch · Maus ziehen = umsehen · Rad = Brennweite',
+      couch: 'Auf der Couch · Maus ziehen = umsehen · Rad = Brennweite',
+      bed: 'Im Hochbett · Maus ziehen = umsehen · Rad = Brennweite',
+    };
+    clear(this.viewHud);
+    this.viewHud.append(h('span', null, labels[p.rig.mode]));
+    if (p.rig.mode === 'top') {
+      const s = p.settings;
+      this.viewHud.append(h('label', { class: 'hud-toggle' }, h('input', { type: 'checkbox', checked: s.sectionEnabled, onchange: (e: Event) => p.setSettings({ sectionEnabled: (e.target as HTMLInputElement).checked }) }), 'Schnitt'));
+      if (s.sectionEnabled) {
+        const r = h('input', { type: 'range', min: '0.2', max: '3', step: '0.01', value: String(s.sectionHeight), oninput: (e: Event) => p.setSettings({ sectionHeight: parseFloat((e.target as HTMLInputElement).value) }) });
+        this.viewHud.append(r, h('span', { class: 'mono' }, `${Math.round(s.sectionHeight * 100)} cm`));
+      }
+    }
+  }
+
+  private updateHint() {
+    const p = this.planner;
+    const t: Record<ToolMode, string> = {
+      select: 'Klicken = auswählen · Ziehen = verschieben (Alt: ohne Einrasten) · R/⇧R drehen · Pfeile 1 cm (⇧ 10 cm) · Entf löschen',
+      move: 'Gizmo-Pfeile ziehen · Einrasten an Raster und Wand aktiv',
+      rotate: 'Gizmo-Ring ziehen · 5°-Raster beim Einrasten',
+      measure: 'Zwei Punkte anklicken · ⇧ achsparallel · Esc abbrechen',
+    };
+    this.hintEl.textContent = t[p.tool];
+  }
+
+  private bindStatus() {
+    const p = this.planner;
+    this.status.append(this.cursorEl, this.selEl, this.sumEl, h('span', { class: 'st-flex' }), this.hintEl);
+    p.on('cursor', (c) => {
+      this.cursorEl.textContent = c ? `x ${(c[0] * 100).toFixed(1).replace('.', ',')} · y ${(c[1] * 100).toFixed(1).replace('.', ',')} cm` : '–';
+    });
+    const sel = () => {
+      const it = p.getItem(p.selection);
+      this.selEl.textContent = it ? `${it.name} · ${Math.round((it.rot * 180) / Math.PI)}°` : `${p.plan.items.length} Objekte`;
+    };
+    p.on('selection', sel);
+    p.on('plan', sel);
+    sel();
+    p.on('analysis', (r) => {
+      const e = r.warnings.filter((w) => w.severity === 'error').length;
+      const w = r.warnings.filter((x) => x.severity === 'warn').length;
+      clear(this.sumEl);
+      this.sumEl.append(
+        h('span', { class: e ? 'pill error' : 'pill ok' }, e ? `${e} Konflikte` : 'keine Konflikte'),
+        h('span', { class: w ? 'pill warn' : 'pill ok' }, `${w} Hinweise`),
+        h('span', { class: 'muted' }, `${p.room.area.toFixed(1).replace('.', ',')} m² · ${p.plan.name}`),
+      );
+    });
+  }
+
+  private toggleSide(side: 'left' | 'right') {
+    const p = this.planner;
+    if (side === 'left') p.setSettings({ leftCollapsed: !p.settings.leftCollapsed });
+    else p.setSettings({ rightCollapsed: !p.settings.rightCollapsed });
+    this.applyCollapse();
+  }
+
+  private applyCollapse() {
+    const s = this.planner.settings;
+    this.root.classList.toggle('left-collapsed', s.leftCollapsed);
+    this.root.classList.toggle('right-collapsed', s.rightCollapsed);
+    setTimeout(() => this.planner.requestRender(), 220);
+  }
+
+  toast(text: string, kind: 'info' | 'error' | 'ok' = 'info') {
+    const el = h('div', { class: `toast ${kind}` }, text);
+    this.toastEl.append(el);
+    setTimeout(() => el.classList.add('out'), 2200);
+    setTimeout(() => el.remove(), 2600);
+  }
+
+  private showHelp() {
+    const rows: [string, string][] = [
+      ['1–7', 'Ansichten: Perspektive, Draufsicht, Isometrie, Begehen, Schreibtisch, Couch, Hochbett'],
+      ['V / G / E / M', 'Werkzeug: Auswählen, Verschieben, Drehen, Messen'],
+      ['Ziehen', 'Möbel verschieben (rastet an Raster und Wänden ein, Alt = frei)'],
+      ['R / ⇧R', 'Auswahl um 15° / 90° drehen'],
+      ['Pfeiltasten', 'Auswahl um 1 cm verschieben (⇧ = 10 cm)'],
+      ['⌘D', 'Duplizieren'],
+      ['Entf', 'Entfernen'],
+      ['⌘Z / ⇧⌘Z', 'Rückgängig / Wiederholen'],
+      ['F / Doppelklick', 'Auf Auswahl fokussieren'],
+      ['C', 'Kinomodus'],
+      ['WASD', 'Laufen in der Begehen-Ansicht'],
+      ['Labels ziehen', 'Zahlenwerte in der Seitenleiste per Ziehen am Feldnamen ändern'],
+    ];
+    const overlay = h('div', { class: 'modal-backdrop', onclick: (e: Event) => { if (e.target === overlay) overlay.remove(); } });
+    overlay.append(h('div', { class: 'modal' },
+      h('div', { class: 'modal-head' }, h('h2', null, 'Tastenkürzel'), h('button', { class: 'icon-btn', onclick: () => overlay.remove() }, icon(I.x))),
+      h('div', { class: 'modal-body' }, h('div', { class: 'kv keys' }, ...rows.flatMap(([k, v]) => [h('span', { class: 'k' }, h('kbd', null, k)), h('span', { class: 'v' }, v)]))),
+    ));
+    document.body.append(overlay);
+  }
+}

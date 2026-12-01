@@ -1,0 +1,626 @@
+[
+  {
+    "id": "A1",
+    "group": "A",
+    "title": "Grundriss",
+    "caption": "Grundriss, Schnitt auf 1,20 m. Bett, Netz und Kallax-Oberteile oberhalb der Schnittebene gestrichelt.",
+    "mode": "color",
+    "date": [
+      4,
+      15
+    ],
+    "hour": 13,
+    "light": false
+  },
+  {
+    "id": "A2",
+    "group": "A",
+    "title": "Funktionszonen",
+    "caption": "Sechs Zonen auf 18,1 m²: Arbeiten am Fenster, Wohnen & Kino in der Mitte, Kallax-Treppe als Raumteiler, Schlafen oben, Ankleide und Lichttunnel darunter, Diele mit Netz-Ablage.",
+    "mode": "white",
+    "date": [
+      4,
+      15
+    ],
+    "hour": 13,
+    "light": false
+  },
+  {
+    "id": "A3",
+    "group": "A",
+    "title": "Isometrie vom Eingang · White Model",
+    "caption": "Blick von der Dielenseite: Fensterwand mit Kastenfenster und Balkontür, davor Arbeits- und Wohnbereich.",
+    "mode": "white",
+    "date": [
+      4,
+      15
+    ],
+    "hour": 13,
+    "light": false
+  },
+  {
+    "id": "A4",
+    "group": "A",
+    "title": "Isometrie vom Eingang · Farbe",
+    "caption": "Dieselbe Kamera im Farbmodus: moosgrüne Vorhänge und FRIHETEN, punkige Kallax-Treppe, Kronleuchter über dem Teppich.",
+    "mode": "color",
+    "date": [
+      4,
+      15
+    ],
+    "hour": 13,
+    "light": false
+  },
+  {
+    "id": "A5",
+    "group": "A",
+    "title": "Isometrie vom Balkon · White Model",
+    "caption": "Von der Fensterseite: Hochbett-Nische, Kallax-Treppe mit sechs Stufen bis 2,68 m, Netz über der Tür.",
+    "mode": "white",
+    "date": [
+      4,
+      15
+    ],
+    "hour": 13,
+    "light": false
+  },
+  {
+    "id": "A6",
+    "group": "A",
+    "title": "Hochbett & Kallax-Treppe",
+    "caption": "Die Konstruktion freigestellt: Buchen-Hochbett mit Kopfbändern, Kallax-Treppe als Aufstieg, Kopfende-Regal und Netz-Ablage.",
+    "mode": "white",
+    "date": [
+      4,
+      15
+    ],
+    "hour": 13,
+    "light": false
+  },
+  {
+    "id": "A7",
+    "group": "A",
+    "title": "Längsschnitt durch das Hochbett",
+    "caption": "Schnitt auf Höhe der Bettmitte: Lichttunnel mit 1,60 m Durchgang unter der Liegefläche, MULIG-Ankleide, Lichterkette in der Nische, Netz über der Diele.",
+    "mode": "white",
+    "date": [
+      4,
+      15
+    ],
+    "hour": 13,
+    "light": {
+      "scene": "cozy",
+      "groups": {
+        "chandelier": false,
+        "lamps": false
+      }
+    }
+  },
+  {
+    "id": "A8",
+    "group": "A",
+    "title": "Raumdiagonale · White Model",
+    "caption": "Augenhöhe am Zimmereingang (Tunnelausgang). Ohne Farbe treten Proportionen, Licht und Schatten in den Vordergrund.",
+    "mode": "white",
+    "date": [
+      4,
+      15
+    ],
+    "hour": 15.5,
+    "light": false
+  },
+  {
+    "id": "B1",
+    "group": "B",
+    "title": "Ankommen",
+    "caption": "Hero-Ansicht vom Zimmereingang: Arbeitsplatz am Kastenfenster, FRIHETEN in Moosgrün, Medienbrett mit Beamer.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 15.5,
+    "light": {
+      "scene": "cozy",
+      "groups": {
+        "fairy": false,
+        "led": false,
+        "tunnel": false,
+        "chandelier": false,
+        "lamps": false,
+        "desk": true
+      }
+    }
+  },
+  {
+    "id": "B2",
+    "group": "B",
+    "title": "Durch den Lichttunnel",
+    "caption": "Der einzige Weg ins Zimmer führt unter dem Hochbett hindurch: Baustellenlampen an der Wandseite, MULIG-Ankleide rechts.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 19.5,
+    "light": {
+      "scene": "cozy",
+      "groups": {
+        "tunnel": true
+      }
+    }
+  },
+  {
+    "id": "B3",
+    "group": "B",
+    "title": "Aus dem Hochbett",
+    "caption": "Halb sitzend im Bett: Blick über die Bettkante auf Leinwand, Schreibtisch und Kronleuchter.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 20.5,
+    "light": {
+      "scene": "cozy"
+    }
+  },
+  {
+    "id": "B4",
+    "group": "B",
+    "title": "Am Schreibtisch",
+    "caption": "Arbeitsplatz am Kastenfenster: Schreibtischlampe und Monitore an, Technikregal links, gegenüber die Häuserfront der Schnellerstraße.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 10.5,
+    "light": {
+      "scene": "cozy",
+      "groups": {
+        "fairy": false,
+        "led": false,
+        "tunnel": false,
+        "chandelier": false,
+        "lamps": false,
+        "desk": true
+      }
+    }
+  },
+  {
+    "id": "B5",
+    "group": "B",
+    "title": "Vom Sofa",
+    "caption": "Sitzplatz im FRIHETEN: 2,30 m Leinwand an der Wand gegenüber, links das Fenster, rechts die Kallax-Treppe.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 14,
+    "light": false
+  },
+  {
+    "id": "B6",
+    "group": "B",
+    "title": "Blick zum Balkon",
+    "caption": "Durch die offene Balkontür: überdachter weißer Balkon mit Eckbank und Kästen, gegenüber die Häuserzeile (OSM-Grundrisse, 5 + Dach).",
+    "mode": "color",
+    "date": [
+      6,
+      21
+    ],
+    "hour": 11,
+    "light": false
+  },
+  {
+    "id": "B7",
+    "group": "B",
+    "title": "Vom Balkon zurück",
+    "caption": "Von der Brüstung zurück ins Zimmer: Kronleuchter, Sofa und Kallax-Treppe hinter dem Türrahmen.",
+    "mode": "color",
+    "date": [
+      6,
+      21
+    ],
+    "hour": 11,
+    "light": false
+  },
+  {
+    "id": "B8",
+    "group": "B",
+    "title": "Blaue Stunde",
+    "caption": "Dieselbe Position zur bürgerlichen Dämmerung: innen warmes Licht, außen blauer Himmel und die ersten erleuchteten Fenster.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 18.85,
+    "light": {
+      "scene": "cozy"
+    }
+  },
+  {
+    "id": "C1",
+    "group": "C",
+    "title": "Kallax-Treppe",
+    "caption": "Sechs Kallax-Module als Treppe – besprüht, bemalt, übersät mit Stickern.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 14,
+    "light": false
+  },
+  {
+    "id": "C2",
+    "group": "C",
+    "title": "Sticker & Griff",
+    "caption": "Ganz oben: der Griff am 2×2 zum Hochziehen, Sticker über Sticker.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 14,
+    "light": false
+  },
+  {
+    "id": "C3",
+    "group": "C",
+    "title": "Säule, Balken, Kopfband",
+    "caption": "Der Knoten des Hochbetts: Buchensäule, Längsbalken und Kopfband im 45°-Winkel.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 14,
+    "light": false
+  },
+  {
+    "id": "C4",
+    "group": "C",
+    "title": "Lichterkette an der Konstruktion",
+    "caption": "Warmweiße Lichterkette entlang Säulen, Balken und Kopfbänder – statisch, ohne Blinken.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 22,
+    "light": {
+      "scene": "cozy",
+      "groups": {
+        "chandelier": false,
+        "lamps": false,
+        "tunnel": false
+      }
+    }
+  },
+  {
+    "id": "C5",
+    "group": "C",
+    "title": "In der Bettnische",
+    "caption": "Die Lichterkette läuft an Wand- und Deckenkanten der Nische entlang.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 22.5,
+    "light": {
+      "scene": "cozy",
+      "groups": {
+        "chandelier": false,
+        "lamps": false,
+        "tunnel": false
+      }
+    }
+  },
+  {
+    "id": "C6",
+    "group": "C",
+    "title": "Steuerterminal",
+    "caption": "Am Kopfende in Griffweite: Terminal für Lichtmodi und Lichttunnel.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 21.5,
+    "light": {
+      "scene": "cozy"
+    }
+  },
+  {
+    "id": "C7",
+    "group": "C",
+    "title": "Netz-Ablage",
+    "caption": "Über der Diele: das Netz – rahmenlos zwischen Kallax, Wand und Bettrahmen gespannt, nur für Kissen.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 14,
+    "light": false
+  },
+  {
+    "id": "C8",
+    "group": "C",
+    "title": "Regal mit Puppenköpfen",
+    "caption": "Das Regal am schmalen Bettende: fünf Böden bis an die Wand, bewacht von Puppenköpfen.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 14,
+    "light": false
+  },
+  {
+    "id": "C9",
+    "group": "C",
+    "title": "Kronleuchter",
+    "caption": "Fünf Arme in dezentem Gold, viel Glas, Kerzen – und ganz unten paarweise gepresste Sternburg-Kronkorken.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 21.5,
+    "light": {
+      "scene": "cozy"
+    }
+  },
+  {
+    "id": "C10",
+    "group": "C",
+    "title": "Sternburg-Kronkorken",
+    "caption": "Zwei Kronkorken, zusammengepresst – die untersten Anhänger des Kronleuchters.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 21.5,
+    "light": {
+      "scene": "cozy"
+    }
+  },
+  {
+    "id": "C11",
+    "group": "C",
+    "title": "Startbahn",
+    "caption": "Die Baustellenlampen unter dem Bett im Startbahn-Modus: das Licht läuft von der Diele zum Zimmer.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 22,
+    "light": {
+      "scene": "cozy",
+      "groups": {
+        "chandelier": false,
+        "lamps": false
+      }
+    }
+  },
+  {
+    "id": "C12",
+    "group": "C",
+    "title": "Balkon am Abend",
+    "caption": "Überdachter Balkon mit Eckbank, Kästen und Lichterkette entlang Geländer und Dachkante.",
+    "mode": "color",
+    "date": [
+      6,
+      21
+    ],
+    "hour": 22.15,
+    "light": {
+      "scene": "cozy"
+    }
+  },
+  {
+    "id": "D1",
+    "group": "D",
+    "title": "21. Juni · 06:30",
+    "caption": "Sommermorgen: die einzige Zeit, in der die Sonne direkt ins Zimmer fällt – Sonnenflecken in Fensterform an der Wand über dem Technikregal.",
+    "mode": "color",
+    "date": [
+      6,
+      21
+    ],
+    "hour": 6.5,
+    "light": false
+  },
+  {
+    "id": "D2",
+    "group": "D",
+    "title": "21. Juni · 13:00",
+    "caption": "Mittag, gleiche Kamera wie D3–D5: Sonne hinter dem Haus, weiches Himmelslicht von NNO.",
+    "mode": "color",
+    "date": [
+      6,
+      21
+    ],
+    "hour": 13,
+    "light": false
+  },
+  {
+    "id": "D3",
+    "group": "D",
+    "title": "21. Juni · 21:50",
+    "caption": "Dämmerung: der Himmel wird blau, Lichterketten und Kronleuchter übernehmen.",
+    "mode": "color",
+    "date": [
+      6,
+      21
+    ],
+    "hour": 21.85,
+    "light": {
+      "scene": "cozy"
+    }
+  },
+  {
+    "id": "D4",
+    "group": "D",
+    "title": "Nacht · Gemütlich",
+    "caption": "Warme Nachtbeleuchtung: Lichterketten, Kronleuchter, Baustellenlampen statisch.",
+    "mode": "color",
+    "date": [
+      6,
+      21
+    ],
+    "hour": 23.5,
+    "light": {
+      "scene": "cozy"
+    }
+  },
+  {
+    "id": "D5",
+    "group": "D",
+    "title": "Nacht · Nachtlicht",
+    "caption": "Nachtmodus: nur ein Hauch Orientierungslicht.",
+    "mode": "color",
+    "date": [
+      6,
+      21
+    ],
+    "hour": 1.5,
+    "light": {
+      "scene": "night"
+    }
+  },
+  {
+    "id": "D6",
+    "group": "D",
+    "title": "Lichtmodus · Standard",
+    "caption": "Standard: Deckenlicht und alle Leuchten.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 22,
+    "light": {
+      "scene": "standard"
+    }
+  },
+  {
+    "id": "D7",
+    "group": "D",
+    "title": "Lichtmodus · Party",
+    "caption": "Party: farbige LED-Akzente und Lauflicht.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 22,
+    "light": {
+      "scene": "party"
+    }
+  },
+  {
+    "id": "D8",
+    "group": "D",
+    "title": "Lichtmodus · Gemütlich",
+    "caption": "Gemütlich: nur warme Quellen, kein Deckenlicht.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 22,
+    "light": {
+      "scene": "cozy"
+    }
+  },
+  {
+    "id": "D9",
+    "group": "D",
+    "title": "Kino",
+    "caption": "Kinomodus: Kronleuchter aus, alle anderen Leuchten gedimmt, die Leinwand zeigt ein Standbild „Spree bei Nacht“.",
+    "mode": "color",
+    "date": [
+      10,
+      15
+    ],
+    "hour": 22,
+    "light": false,
+    "cinema": true
+  },
+  {
+    "id": "D10",
+    "group": "D",
+    "title": "White Model · Morgensonne",
+    "caption": "21. Juni, 06:30 – die Sonnenflecken über dem Technikregal, ohne Farbe.",
+    "mode": "white",
+    "date": [
+      6,
+      21
+    ],
+    "hour": 6.5,
+    "light": false
+  },
+  {
+    "id": "D11",
+    "group": "D",
+    "title": "White Model · Mittag",
+    "caption": "21. Juni, 13:00 – diffuses Himmelslicht auf Bett, Treppe und Medienbrett.",
+    "mode": "white",
+    "date": [
+      6,
+      21
+    ],
+    "hour": 13,
+    "light": false
+  },
+  {
+    "id": "D12",
+    "group": "D",
+    "title": "White Model · Nacht",
+    "caption": "Nacht – die Lichtquellen leuchten auch im weißen Modell.",
+    "mode": "white",
+    "date": [
+      6,
+      21
+    ],
+    "hour": 23.5,
+    "light": {
+      "scene": "cozy"
+    }
+  },
+  {
+    "id": "D13",
+    "group": "D",
+    "title": "Sommer · Winter",
+    "caption": "21. Juni 06:30 gegen 21. Dezember 12:00: im Winter erreicht die Sonne die NNO-Fassade nie.",
+    "mode": "color",
+    "date": [
+      12,
+      21
+    ],
+    "hour": 12,
+    "light": false
+  },
+  {
+    "id": "D13s",
+    "group": "D",
+    "title": "Sommer · Winter (Sommer)",
+    "caption": "Gegenstück zu D13: 21. Juni 06:30.",
+    "mode": "color",
+    "date": [
+      6,
+      21
+    ],
+    "hour": 6.5,
+    "light": false
+  }
+]
