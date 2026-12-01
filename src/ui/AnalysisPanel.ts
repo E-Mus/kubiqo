@@ -89,27 +89,28 @@ export class AnalysisPanel {
     cinema.push(h('p', { class: 'muted small' }, 'Epson EH-TW4400 laut Anleitung: 100″ (221 × 125 cm) bei 298–636 cm, Projektionsverhältnis 1,35–2,87, Lens Shift ±96 % vertikal / ±47 % horizontal.'));
     cinema.push(toggleField('Lichtkegel anzeigen', s.showBeam, (v) => this.p.setSettings({ showBeam: v })));
     cinema.push(toggleField('Sichtachsen anzeigen', s.showSightlines, (v) => this.p.setSettings({ showSightlines: v })));
-    this.el.append(section('Heimkino', cinema));
+    if (pr || !this.p.isCustomProject) this.el.append(section('Heimkino', cinema));
 
     // Ergonomie
     const e = r.ergo;
     if (e) {
-      this.el.append(section('Arbeitsplatz', [table([
+      const rows: [string, string][] = [
         ['Modus', e.standing ? 'Stehen' : 'Sitzen'],
         ['Tischhöhe', `${cm(e.height)} (empfohlen ≈ ${cm(e.recommended)})`],
-        ['Monitor-Oberkante', `${cm(e.monitorTop)} · Augenhöhe ≈ ${cm(e.eyeHeight)}`],
-        ['Max. Tischhöhe', `${cm(e.maxHeight)}${e.maxHeightLimiter ? ` – ${e.maxHeightLimiter}` : ''}`],
-        ['Unter dem Hochbett', e.underBed ? 'ja' : 'nein'],
-        ['Tageslicht', `${e.lightSide} · ${cm(e.windowDistance)} zum Fenster`],
-        ['Bewegungsfläche', cm(e.chairDepth)],
-      ])], { open: false }));
+      ];
+      if (e.hasMonitor) rows.push(['Monitor-Oberkante', `${cm(e.monitorTop)} · Augenhöhe ≈ ${cm(e.eyeHeight)}`]);
+      if (!this.p.isCustomProject || e.maxHeight > e.height) rows.push(['Max. Tischhöhe', `${cm(e.maxHeight)}${e.maxHeightLimiter ? ` – ${e.maxHeightLimiter}` : ''}`]);
+      if (!this.p.isCustomProject || e.underBed) rows.push(['Unter dem Hochbett', e.underBed ? 'ja' : 'nein']);
+      if (Number.isFinite(e.windowDistance)) rows.push(['Tageslicht', `${e.lightSide} · ${cm(e.windowDistance)} zum Fenster`]);
+      rows.push(['Bewegungsfläche', cm(e.chairDepth)]);
+      this.el.append(section('Arbeitsplatz', [table(rows)], { open: false }));
     }
 
     // Laufwege
     const paths: Node[] = [table(r.targets.map((t) => [t.label, t.reachable ? `${cm(t.width)}${t.need && t.width < t.need ? ' ⚠︎' : ''}` : 'nicht erreichbar']))];
     paths.push(toggleField('Laufweg-Heatmap', s.showHeatmap, (v) => this.p.setSettings({ showHeatmap: v })));
-    paths.push(toggleField('Wege von der Tür', s.showPaths, (v) => this.p.setSettings({ showPaths: v })));
-    paths.push(h('p', { class: 'muted small' }, 'Breite = engste Stelle des breitesten Wegs von der Eingangstür. Hindernisse sind alle Bauteile unter 1 m Höhe – unter dem Hochbett kann man durchgehen, an den Säulen nicht. Grün ≥ 80 cm, gelb 60–80, orange 45–60, rot < 45, lila = nicht erreichbar.'));
+    paths.push(toggleField('Laufwege einblenden', s.showPaths, (v) => this.p.setSettings({ showPaths: v })));
+    paths.push(h('p', { class: 'muted small' }, 'Die Breite gibt die engste Stelle auf dem jeweils breitesten Weg an. Hindernisse sind Bauteile unter 1 m Höhe. Grün ≥ 80 cm, gelb 60–80, orange 45–60, rot < 45, lila = nicht erreichbar.'));
     this.el.append(section('Laufwege', paths, { open: false }));
     this.el.scrollTop = scroll;
   }

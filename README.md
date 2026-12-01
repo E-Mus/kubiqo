@@ -1,8 +1,8 @@
-# WG-Zimmer · 3D Interior Planner
+# Raumplaner
 
-Maßstabsgetreue, interaktive 3D-Einrichtungsplanung für genau dieses WG-Zimmer
-(18,1 m², 302 cm Deckenhöhe, Balkon, Doppelkastenfenster, Eingang in der Schräge).
-Three.js + TypeScript + Vite, läuft komplett lokal, keine externen Dienste.
+Maßstabsgetreue 3D-Einrichtungsplanung mit eigenen Projekten. Die App läuft lokal
+mit Three.js, TypeScript und Vite. Das WG-Zimmer mit dem ursprünglichen Aufmaß,
+Balkon und den bisherigen Einrichtungskonzepten ist als Projekt enthalten.
 
 ## Starten
 
@@ -10,14 +10,26 @@ Three.js + TypeScript + Vite, läuft komplett lokal, keine externen Dienste.
 npm install
 npm run dev        # http://localhost:5183
 npm run build      # Produktionsbuild nach dist/
-npm run validate   # prüft alle sechs Varianten ohne Browser (Kollisionen, Wege, Kino, Ergonomie)
+npm run validate   # prüft die WG-Varianten ohne Browser
+npm run validate:projects  # prüft Migration, Grundrisse, Öffnungen und Starteinrichtungen
 ```
+
+## Eigenes Projekt
+
+1. Öffne den Projektnamen oben und wähle **Neues Projekt**.
+2. Gib die Innenmaße in Zentimetern ein. Bei der L-Form misst du auch die Aussparung oben rechts.
+3. Lege bei Bedarf Türen und Fenster an. Die Markierung in der Vorschau zeigt, von welcher Ecke der Abstand entlang der Wand gemessen wird.
+4. Starte leer oder mit einer Einrichtung für Schlafzimmer, Wohnzimmer oder Arbeitszimmer. Der Assistent setzt nur Möbel ein, für die er eine freie Position findet.
+
+Im Bereich **Raum** kannst du Maße und Öffnungen nachträglich bearbeiten. Vorhandene Möbel behalten ihre Positionen. Die Analyse zeigt Konflikte, falls sie nach einer Änderung in eine Wand oder einen Öffnungsbereich ragen. Der Möbelkatalog lässt sich durchsuchen. Maße, Ausführungen und Materialien stellst du in den Eigenschaften ein.
+
+Das Film-Symbol im Projektkopf öffnet eine automatische zwölf Sekunden lange Kamerafahrt. Mit **Video speichern** zeichnet der Browser die Fahrt auf und lädt sie als WebM oder MP4 herunter. Das verfügbare Format hängt vom Browser ab.
 
 ## Bedienung (Kurzfassung)
 
 | Aktion | Eingabe |
 |---|---|
-| Ansichten | Toolbar oder `1` Perspektive · `2` Draufsicht · `3` Isometrie · `4` Begehen · `5` Schreibtisch · `6` Couch · `7` Hochbett |
+| Ansichten | Toolbar oder `1` Perspektive · `2` Draufsicht · `3` Isometrie · `4` Begehen · `5` Schreibtisch · `6` Sitzmöbel · `7` Bett |
 | Werkzeuge | `V` Auswählen/Ziehen · `G` Verschieben-Gizmo · `E` Drehen-Gizmo · `M` Messen |
 | Möbel | Ziehen = verschieben (rastet an Raster & Wänden ein, `Alt` = frei) · `R`/`⇧R` 15°/90° · Pfeile 1 cm (`⇧` 10 cm) · `⌘D` duplizieren · `Entf` löschen · `F` fokussieren |
 | Verlauf | `⌘Z` / `⇧⌘Z` |
@@ -27,7 +39,7 @@ npm run validate   # prüft alle sechs Varianten ohne Browser (Kollisionen, Wege
 Zahlenfelder lassen sich wie in Figma durch Ziehen am Feldnamen ändern. Felder mit
 **A** markieren Annahmen, die noch nachgemessen werden müssen.
 
-## Gestaltung & Möbel (Stand der Überarbeitung)
+## Gestaltung und Möbel im WG-Zimmer
 
 - **Hochbett** wie gebaut: Säulen, Balken, Kopfbänder 12 × 8 cm; die Längsbalken liegen oben auf den Säulen, plan mit der Matratzenoberkante; die Stirnbalken tragen tiefer Bretter → Lattenrost → Matratze. Kein Geländer.
   - **Oben** (über der Matratze) und **unten** (unter dem Bett) getrennt einstellbar – je Seite und mit eigenem Bretter-Stil, Material, Vorhangstoff und Zuziehgrad, damit sich alles mischen lässt.
@@ -60,7 +72,7 @@ Zahlenfelder lassen sich wie in Figma durch Ziehen am Feldnamen ändern. Felder 
   Sichtachsen (Sehwinkel, seitlicher und vertikaler Winkel, Verdeckung) für alle Sitzplätze
   und das Hochbett.
 
-## Sechs Einrichtungskonzepte
+## Einrichtungskonzepte für das WG-Zimmer
 
 | | Konzept | Kern |
 |---|---|---|
@@ -84,10 +96,7 @@ Zahlenfelder lassen sich wie in Figma durch Ziehen am Feldnamen ändern. Felder 
 | R | Kallax-Treppe (Podest 191) – Showcase | KALLAX-Treppe mit Graffiti & Stickern und Griff am oberen 2×2, Netz-Ablage (nur Kissen) ohne Rahmen, Lichterkette an allen Säulen/Balken/Kopfbändern + Bettnische, Steuerterminal am Bett, Kopfende-Regal mit 5 Böden & Puppenköpfen, Lichttunnel an der Wandseite oben unterm Bett (Startbahn/statisch), Kronleuchter mit Sternburg-Kronkorken, Schreibtischlampe, moosgrüne Vorhänge (Öffnung am Einstieg), FRIHETEN, Medienbrett, Technikregal, überdachter weißer Balkon mit Eckbank, Kästen & Lichterkette, Außenwelt (4. Stock, Straße, Häuser) |
 | S | Kallax-Treppe (Brüstung 224) | Wie R, aber 2×3 auf dem 3×4 (224): Einstieg ins Netz, Brüstung vor der Diele |
 
-Alle Varianten sind kollisionsfrei, halten Fenster, Balkontür und Eingangstür frei und werden
-im Dialog **Varianten vergleichen** nebeneinander bewertet. Verbleibende Hinweise sind
-echte Zielkonflikte (z. B. eingeschränkte Sicht vom Hochbett bei diagonal liegender
-Projektionsfläche) und werden bewusst angezeigt statt kaschiert.
+Der Dialog **Varianten vergleichen** bewertet unter anderem Kollisionen, Zugangswege und Sichtachsen für alle Varianten nebeneinander.
 
 ## Abweichungen im Aufmaß (dokumentiert, nicht ignoriert)
 
@@ -104,8 +113,8 @@ Oberfläche editierbar.
 
 ## Daten
 
-- Automatisches Speichern im LocalStorage (aktueller Plan, Raumgeometrie, Einstellungen, Varianten).
-- JSON-Export/-Import (Raum + Plan + gespeicherte Varianten), PNG-Screenshot.
+- Projekte mit Raum, Plan, Einstellungen und Varianten werden automatisch im Browser gespeichert. Beim ersten Start unter derselben Adresse werden vorhandene WG-Daten aus diesem Browser übernommen.
+- Der JSON-Export sichert das geöffnete Projekt. Vollständige JSON-Dateien werden als zusätzliche Projekte geöffnet. Ältere Dateien, die nur Möbel enthalten, laden den Plan im geöffneten Projekt. Ein PNG-Screenshot ist ebenfalls verfügbar.
 
 Technische Details: [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md).
 

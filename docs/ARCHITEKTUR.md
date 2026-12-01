@@ -6,11 +6,23 @@
   ist in cm notiert (so wie gemessen) und wird von `resolveRoom()` umgerechnet.
 - **Koordinaten**: Ursprung oben links an der Balkonseite, `x` nach rechts, Skizzen-`y` = Three.js-`z`
   (nach unten / zur Tür). Drehung `rot` um +Y; `rot = 0` heißt: Vorderseite zeigt nach +z.
-- **Eine Quelle der Wahrheit**: Der Zustand (`PlanState`: Liste von `ItemState`) ist reines JSON.
-  Szene, Analyse, Undo, Speicherung und Export leiten sich daraus ab.
+- **Projektzustand**: Jedes Projekt hält `RoomConfig`, `PlanState`, `Settings` und gespeicherte Varianten. Szene und Analyse werden daraus abgeleitet.
 - **Parametrische Möbel**: Jedes Möbel ist eine Funktion `build(params, builder)`, die *gleichzeitig*
   Meshes und Kollisionskörper erzeugt. Dadurch passen Kollisionen immer zur Geometrie, und dieselbe
   Funktion läuft im Browser (mit Materialien) und in Node (nur Kollisionskörper, für `npm run validate`).
+
+## Projektverwaltung und Assistent
+
+- `core/projects.ts` definiert den Assistenten-Datentyp in Zentimetern, validiert Maße und Öffnungen und baut die Konfiguration. `config/room.ts` liefert die aufgelöste Geometrie in Metern. Öffnungen laufen vom Anfang des jeweils im Uhrzeigersinn nummerierten Wandsegments aus. Die L-Form verwendet eine Aussparung oben rechts.
+- `RoomConfig.layout === 'custom'` wählt den allgemeinen Grundriss mit `projectOpenings`. Konfigurationen ohne diesen Eintrag verwenden die WG-Maßkette und den bestehenden Balkonaufbau. `RoomBuilder` und die Analyse nutzen für beide dieselbe aufgelöste Geometrie.
+- `ui/Projects.ts` kapselt Projektübersicht und Assistent. `ui/ProjectPlanPreview.ts` zeichnet die Vorschau, und `ui/App.ts` verbindet beide mit dem `Planner`. `layouts/starters.ts` definiert die Starteinrichtungen und verwendet dieselbe Platzierung wie der Editor.
+- Der Speicher `roomplanner.projects.v1` enthält Projekte und die aktive Projekt-ID. Beim ersten Laden übernimmt der Planner die früheren `wgplanner.*`-Einträge. Beim Wechsel speichert er offene Änderungen und verwaltet den Undo-Verlauf je Projekt für die laufende Sitzung. Der JSON-Export bleibt beim Format `wg-zimmer-planner` Version 1 und ergänzt Projektname und Einstellungen.
+
+## Darstellung und Kamerafahrt
+
+- `scene/Planner.ts` fordert Frames bei Änderungen an. Ziehen und Gizmo bündeln Eingaben pro Frame. Die vollständige Analyse läuft am Ende der Interaktion. Animationen für Türen, Beleuchtung und den Tageslauf halten ihre Frames selbst aktiv.
+- `render/Viewport.ts` verwendet beim Bewegen einen günstigeren Renderpfad ohne Ambient Occlusion. Bei Stillstand und für Screenshots greift die gewählte Bildqualität. Schattenkarten werden bei Licht- oder Geometrieänderungen aktualisiert.
+- `ui/RoomTrailer.ts` nutzt eine eigene Kamera auf Basis der Raumgrenzen. Die Aufnahme verwendet `canvas.captureStream` und `MediaRecorder`. Für die Dev-Showcases wählst du den WG-Grundriss und das benötigte Einrichtungskonzept.
 
 ## Module
 

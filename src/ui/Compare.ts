@@ -65,7 +65,7 @@ const SEV_RANK: Record<Severity, number> = { error: 0, warn: 1, info: 2, ok: 3 }
 export function openCompare(p: Planner) {
   const cols: { id: string; title: string; plan: PlanState; kind: 'preset' | 'saved' | 'current'; load: () => void }[] = [
     { id: 'current', title: 'Aktueller Stand', plan: p.plan, kind: 'current', load: () => {} },
-    ...PRESETS.map((pr) => ({ id: pr.id, title: `${pr.letter} · ${pr.name}`, plan: pr.build(), kind: 'preset' as const, load: () => p.loadPreset(pr.id) })),
+    ...(p.isCustomProject ? [] : PRESETS.map((pr) => ({ id: pr.id, title: `${pr.letter} · ${pr.name}`, plan: pr.build(), kind: 'preset' as const, load: () => p.loadPreset(pr.id) }))),
     ...p.variants.map((v) => ({ id: v.id, title: v.name, plan: v.plan, kind: 'saved' as const, load: () => p.loadVariant(v.id) })),
   ];
   const reports: Report[] = cols.map((c) => analyzePlan(c.plan, p.room, { userHeight: p.settings.userHeight, rightHanded: p.settings.rightHanded }));

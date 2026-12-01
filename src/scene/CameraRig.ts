@@ -4,6 +4,8 @@ import type { V2, V3, ViewMode } from '../core/types';
 import { pointInPolygon, signedDistToPolygon } from '../core/math2d';
 import type { ResolvedRoom } from '../config/room';
 
+const WALK_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight']);
+
 /**
  * Kameras und Navigation: Orbit (perspektivisch), Draufsicht und Isometrie
  * (orthografisch), begehbare First-Person-Ansicht und fixe Sitz-/Liegeperspektiven.
@@ -21,6 +23,7 @@ export class CameraRig {
   private last = { x: 0, y: 0 };
   private aspect = 1;
   private orthoHeight = 7;
+  private orthoWidth = 7;
   walkEnabled = false;
   eyeHeight = 1.65;
   onChange: () => void = () => {};
@@ -31,10 +34,17 @@ export class CameraRig {
     this.persp.position.set(4.6, 5.6, 8.6);
     window.addEventListener('keydown', (e) => {
       if (isTyping(e)) return;
+      const start = this.walkEnabled && WALK_KEYS.has(e.code) && !this.keys.has(e.code);
       this.keys.add(e.code);
+      if (start) this.onChange();
     });
-    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
-    window.addEventListener('blur', () => this.keys.clear());
+    window.addEventListener('keyup', (e) => {
+      if (this.keys.delete(e.code) && this.walkEnabled && WALK_KEYS.has(e.code)) this.onChange();
+    });
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.dragging = false;
+    });
     dom.addEventListener('pointerdown', (e) => {
       if (!this.isFP || e.button !== 0 || this.blockLook()) return;
       this.dragging = true;
@@ -51,6 +61,7 @@ export class CameraRig {
       this.applyLook();
     });
     window.addEventListener('pointerup', () => { this.dragging = false; });
+    window.addEventListener('pointercancel', () => { this.dragging = false; });
     dom.addEventListener('wheel', (e) => {
       if (!this.isFP) return;
       e.preventDefault();
@@ -80,7 +91,8 @@ export class CameraRig {
   }
 
   private updateOrtho() {
-    const hh = this.orthoHeight / 2;
+    const h = this.getRoom().config.layout === 'custom' ? Math.max(this.orthoHeight, this.orthoWidth / this.aspect) : this.orthoHeight;
+    const hh = h / 2;
     this.ortho.left = -hh * this.aspect;
     this.ortho.right = hh * this.aspect;
     this.ortho.top = hh;
@@ -89,8 +101,9 @@ export class CameraRig {
   }
 
   private center(): THREE.Vector3 {
-    const b = this.getRoom().bounds;
-    return new THREE.Vector3((b.minX + b.maxX) / 2, 0.9, (b.minZ + b.maxZ) / 2);
+    const room = this.getRoom();
+    const b = room.bounds;
+    return new THREE.Vector3((b.minX + b.maxX) / 2, room.config.layout === 'custom' ? room.height * 0.35 : 0.9, (b.minZ + b.maxZ) / 2);
   }
 
   private makeOrbit(cam: THREE.Camera, target: THREE.Vector3, rotate: boolean) {
@@ -103,7 +116,7 @@ export class CameraRig {
     o.screenSpacePanning = true;
     o.maxPolarAngle = Math.PI * 0.495;
     o.minDistance = 0.4;
-    o.maxDistance = 30;
+    o.maxDistance = this.getRoom().config.layout === 'custom' ? Math.max(30, cam.position.distanceTo(target) * 2.5) : 30;
     o.zoomToCursor = true;
     o.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
     if (!rotate) o.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
@@ -115,23 +128,31 @@ export class CameraRig {
   setMode(mode: ViewMode, opts: { eye?: V3; target?: V3; fov?: number } = {}) {
     const prev = this.mode;
     this.mode = mode;
+    this.walkEnabled = mode === 'walk';
     const c = this.center();
-    const b = this.getRoom().bounds;
-    const span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ);
+    const room = this.getRoom();
+    const b = room.bounds;
+    const width = b.maxX - b.minX, depth = b.maxZ - b.minZ;
+    const span = Math.max(width, depth);
+    const custom = room.config.layout === 'custom';
     if (mode === 'perspective') {
       this.persp.fov = 48;
       this.persp.updateProjectionMatrix();
-      if (prev !== 'perspective' || opts.eye) {
-        if (opts.eye) this.persp.position.set(...opts.eye);
-        else this.persp.position.set(c.x + 2.9, 5.4, c.z + 6.3);
-      }
+      if (opts.eye) this.persp.position.set(...opts.eye);
+      else if (custom) {
+        const radius = Math.hypot(width, depth, room.height * 1.3) / 2;
+        const tan = Math.tan(24 * Math.PI / 180) * Math.max(0.25, Math.min(1, this.aspect));
+        const offset = new THREE.Vector3(0.55, 0.85, 1).setLength(radius / tan * 1.06);
+        this.persp.position.copy(c).add(offset);
+      } else if (prev !== 'perspective') this.persp.position.set(c.x + 2.9, 5.4, c.z + 6.3);
       this.persp.up.set(0, 1, 0);
       this.makeOrbit(this.persp, opts.target ? new THREE.Vector3(...opts.target) : c, true);
     } else if (mode === 'top') {
       this.ortho.up.set(0, 0, -1);
       this.ortho.position.set(c.x, 20, c.z);
       this.ortho.lookAt(c.x, 0, c.z);
-      this.orthoHeight = span * 1.18;
+      this.orthoHeight = (custom ? depth : span) * 1.18;
+      this.orthoWidth = width * 1.18;
       this.ortho.zoom = 1;
       this.updateOrtho();
       this.makeOrbit(this.ortho, new THREE.Vector3(c.x, 0, c.z), false);
@@ -140,7 +161,8 @@ export class CameraRig {
       const d = new THREE.Vector3(1, 0.95, 1.15).normalize().multiplyScalar(20);
       this.ortho.position.copy(c).add(d);
       this.ortho.lookAt(c);
-      this.orthoHeight = span * 1.25;
+      this.orthoHeight = custom ? ((width + depth) * 0.42 + room.height * 0.82) * 1.18 : span * 1.25;
+      this.orthoWidth = (width + depth) * 0.78 * 1.18;
       this.ortho.zoom = 1;
       this.updateOrtho();
       this.makeOrbit(this.ortho, c, true);
@@ -150,9 +172,10 @@ export class CameraRig {
       this.orbit?.dispose();
       this.orbit = null;
       this.persp.up.set(0, 1, 0);
-      this.walkEnabled = mode === 'walk';
-      const eye = opts.eye ?? [c.x, this.eyeHeight, b.maxZ - 0.9];
-      const target = opts.target ?? [c.x, 1.2, b.minZ];
+      // Im L-Grundriss bleibt die linke Seite über die volle Raumtiefe frei von Aussparungen.
+      const x = custom ? b.minX + Math.min(width / 2, 0.5) : c.x;
+      const eye = opts.eye ?? [x, this.eyeHeight, b.maxZ - (custom ? Math.min(depth / 2, 0.5) : 0.9)];
+      const target = opts.target ?? [x, 1.2, b.minZ];
       this.persp.position.set(...eye);
       this.persp.fov = opts.fov ?? (mode === 'bed' ? 70 : 62);
       this.persp.updateProjectionMatrix();
@@ -178,27 +201,23 @@ export class CameraRig {
     const r = (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) - (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
     if (!f && !r) return false;
     const speed = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 2.4 : 1.2) * dt;
-    const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-    const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-    const next = this.persp.position.clone().addScaledVector(fwd, f * speed).addScaledVector(right, r * speed);
+    const { x, z } = this.persp.position;
+    const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+    const nextX = x + (r * cos - f * sin) * speed;
+    const nextZ = z - (f * cos + r * sin) * speed;
     const room = this.getRoom();
     const ok = (p: V2) => pointInPolygon(p, room.polygon) && signedDistToPolygon(p, room.polygon) > 0.18;
-    if (ok([next.x, next.z])) this.persp.position.copy(next);
-    else {
-      // an der Wand entlang gleiten
-      const nx = this.persp.position.clone(); nx.x = next.x;
-      const nz = this.persp.position.clone(); nz.z = next.z;
-      if (ok([nx.x, nx.z])) this.persp.position.copy(nx);
-      else if (ok([nz.x, nz.z])) this.persp.position.copy(nz);
-    }
-    this.persp.position.y = this.eyeHeight;
+    if (ok([nextX, nextZ])) this.persp.position.set(nextX, this.eyeHeight, nextZ);
+    else if (nextX !== x && ok([nextX, z])) this.persp.position.set(nextX, this.eyeHeight, z);
+    else if (nextZ !== z && ok([x, nextZ])) this.persp.position.set(x, this.eyeHeight, nextZ);
+    else return false;
     this.onChange();
     return true;
   }
 
   /** Orthografischer Zoom für Labels */
   get orthoScale() {
-    return this.orthoHeight / this.ortho.zoom;
+    return (this.ortho.top - this.ortho.bottom) / this.ortho.zoom;
   }
 }
 

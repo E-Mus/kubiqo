@@ -13,10 +13,17 @@ import { mediaShelf } from './defs/media';
 import { balconyDecor, chandelier, controlTerminal, deskLamp, fairyString, tunnelLights } from './defs/showcase';
 import { hammock } from './defs/hammock';
 import { sofaElement } from './defs/elementSofa';
+import { bed, cabinet, diningChair, kitchenUnit, table, writingDesk } from './defs/universal';
 import type { BuildContext, Collider, FurnitureDef } from './types';
 import { defaults } from './types';
 
 export const DEFS: Record<FurnitureType, FurnitureDef> = {
+  bed,
+  table,
+  writingDesk,
+  diningChair,
+  cabinet,
+  kitchenUnit,
   loftBed,
   desk,
   officeChair,
@@ -48,6 +55,15 @@ export const DEFS: Record<FurnitureType, FurnitureDef> = {
   sofaElement,
   balconyDecor,
 };
+
+export const UNIVERSAL_LIBRARY: ReadonlyArray<{ label: string; types: readonly FurnitureType[] }> = [
+  { label: 'Wohnen', types: ['couch', 'armchair', 'coffeeTable'] },
+  { label: 'Schlafen', types: ['bed', 'wardrobe'] },
+  { label: 'Arbeiten', types: ['writingDesk', 'officeChair'] },
+  { label: 'Essen & Küche', types: ['table', 'diningChair', 'kitchenUnit'] },
+  { label: 'Stauraum', types: ['cabinet', 'bookshelf', 'sideboard', 'clothesRack'] },
+  { label: 'Licht & Deko', types: ['floorLamp', 'deskLamp', 'rug', 'plant'] },
+];
 
 export const LIBRARY_ORDER: FurnitureType[] = [
   'loftBed', 'desk', 'officeChair', 'kallax',

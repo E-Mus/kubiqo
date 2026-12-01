@@ -57,6 +57,12 @@ export const I = {
 };
 
 export const FURNITURE_ICONS: Record<string, string> = {
+  bed: I.bed,
+  table: s('<path d="M3 9h18v3H3zM6 12v8M18 12v8M6 6h12"/>'),
+  writingDesk: s('<path d="M3 8h18v3H3zM6 11v9M18 11v9"/>'),
+  diningChair: s('<path d="M6 4v16M6 12h11v8M6 5h8v4H6"/>'),
+  cabinet: s('<rect x="4" y="5" width="16" height="14" rx="1"/><path d="M4 10h16M4 14h16M11 7.5h2M11 12h2M11 16.5h2M6 19v2M18 19v2"/>'),
+  kitchenUnit: s('<path d="M3 9h18v11H3zM2 9h20M12 9v11M7 12h1M16 12h1M8 9V6a2 2 0 0 1 4 0"/>'),
   loftBed: I.bed,
   desk: I.desk,
   officeChair: s('<path d="M7 4h10v8H7zM6 12h12M12 12v5M8 20l4-3 4 3"/>'),

@@ -36,11 +36,12 @@ export class PropertiesPanel {
     }
     const def = getDef(it.type);
     const ctx = this.p.ctx;
+    const custom = this.p.roomConfig.layout === 'custom';
     const head = h('div', { class: 'props-head' },
       icon(FURNITURE_ICONS[it.type] ?? I.box, 'ic type-ic'),
       h('div', { class: 'props-title' },
         h('input', { class: 'name-input', value: it.name, onchange: (e: Event) => this.p.updateItem(it.id, { name: (e.target as HTMLInputElement).value || def.defaultName }) }),
-        h('div', { class: 'muted small' }, def.label, def.owned ? ' · vorhanden' : ' · geplant'),
+        h('div', { class: 'muted small' }, def.label, custom ? null : def.owned ? ' · vorhanden' : ' · geplant'),
       ),
     );
     const actions = h('div', { class: 'props-actions' },
@@ -57,7 +58,7 @@ export class PropertiesPanel {
     const live = (patch: Partial<ItemState>) => this.p.updateItem(it.id, patch, { live: true });
     const done = () => this.p.endEdit();
     const tx = numberField('X (von links)', it.x, 'cm', { step: 0.005, onInput: (v) => live({ x: v }), onChange: (v) => { live({ x: v }); done(); }, disabled: it.locked });
-    const tz = numberField('Y (vom Fenster)', it.z, 'cm', { step: 0.005, onInput: (v) => live({ z: v }), onChange: (v) => { live({ z: v }); done(); }, disabled: it.locked });
+    const tz = numberField(custom ? 'Z (von oben)' : 'Y (vom Fenster)', it.z, 'cm', { step: 0.005, onInput: (v) => live({ z: v }), onChange: (v) => { live({ z: v }); done(); }, disabled: it.locked });
     const ty = numberField(autoY !== null ? 'Höhe (automatisch)' : 'Höhe über Boden', effectiveY(it, ctx), 'cm', { step: 0.005, min: 0, max: 3, disabled: autoY !== null || it.locked, onInput: (v) => live({ y: v }), onChange: (v) => { live({ y: v }); done(); } });
     const tr = numberField('Drehung', (it.rot * 180) / Math.PI, 'deg', { step: 1, disabled: it.locked || (it.type === 'projector' && !!it.params.autoAim), onInput: (v) => live({ rot: (v * Math.PI) / 180 }), onChange: (v) => { live({ rot: (v * Math.PI) / 180 }); done(); } });
     this.transform = { x: tx, z: tz, y: ty, r: tr };
@@ -94,7 +95,9 @@ export class PropertiesPanel {
       this.el.append(section(g, [h('div', { class: list.every((x) => x.type === 'number' && !(x as { slider?: boolean }).slider) ? 'grid2' : 'stack' }, ...fields)], { open: g !== 'Konstruktion' && g !== 'Absturzsicherung' }));
     }
     this.el.append(h('p', { class: 'muted small desc' }, def.description));
-    this.el.append(h('p', { class: 'muted small desc' }, h('span', { class: 'badge-a' }, 'A'), ' = Annahme, noch nicht gemessen.'));
+    if (def.params.some((param) => param.assumption)) {
+      this.el.append(h('p', { class: 'muted small desc' }, h('span', { class: 'badge-a' }, 'A'), ' = Annahme, noch nicht gemessen.'));
+    }
     this.renderIssues();
   }
 

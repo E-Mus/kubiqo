@@ -7,11 +7,14 @@ import { LeftPanel } from './LeftPanel';
 import { PropertiesPanel } from './Properties';
 import { AnalysisPanel } from './AnalysisPanel';
 import { openCompare, openSaveDialog } from './Compare';
+import { ProjectsUI } from './Projects';
+import { RoomTrailer } from './RoomTrailer';
 
 export class App {
   planner!: Planner;
   private root: HTMLElement;
-  private toolbar = h('header', { class: 'toolbar' });
+  private projectBar = h('header', { class: 'project-bar' });
+  private toolbar = h('nav', { class: 'toolbar', 'aria-label': 'Planungswerkzeuge' });
   private status = h('footer', { class: 'statusbar' });
   private viewportEl = h('div', { class: 'viewport' });
   private leftWrap = h('aside', { class: 'sidebar left-side' });
@@ -19,7 +22,7 @@ export class App {
   private rightTabs = h('div', { class: 'tabs' });
   private rightBody = h('div', { class: 'panel-body' });
   private rightTab: 'props' | 'analysis' = 'analysis';
-  private toastEl = h('div', { class: 'toasts' });
+  private toastEl = h('div', { class: 'toasts', role: 'status' });
   private viewButtons = new Map<ViewMode, HTMLButtonElement>();
   private toolButtons = new Map<ToolMode, HTMLButtonElement>();
   private toggleButtons: { key: keyof Settings; el: HTMLButtonElement }[] = [];
@@ -31,10 +34,13 @@ export class App {
   private sumEl = h('span', { class: 'st-sum' });
   private hintEl = h('span', { class: 'st-hint' });
   private viewHud = h('div', { class: 'view-hud' });
+  private projects: ProjectsUI;
+  private trailer: RoomTrailer;
 
   constructor(root: HTMLElement) {
     this.root = root;
     root.append(
+      this.projectBar,
       this.toolbar,
       h('main', { class: 'workspace' }, this.leftWrap, h('section', { class: 'center' }, this.viewportEl, this.viewHud), this.rightWrap),
       this.status,
@@ -43,7 +49,17 @@ export class App {
     this.planner = new Planner(this.viewportEl);
     const p = this.planner;
     (window as unknown as { planner: Planner }).planner = p; // für die Browser-Konsole
-    const left = new LeftPanel(p, () => openCompare(p), () => openSaveDialog(p));
+    this.projects = new ProjectsUI({
+      list: () => p.listProjects(),
+      open: (id) => p.openProject(id),
+      create: (setup) => p.createProject(setup),
+      duplicate: (id, name) => p.duplicateProject(id, name),
+      rename: (id, name) => p.renameProject(id, name),
+      editRoom: (id, setup) => p.editProjectRoom(id, setup),
+      getRoom: (id) => p.getProjectRoom(id),
+    });
+    this.trailer = new RoomTrailer(p, root, this.viewportEl);
+    const left = new LeftPanel(p, () => openCompare(p), () => openSaveDialog(p), () => this.projects.editActiveRoom());
     this.leftWrap.append(left.el);
     const props = new PropertiesPanel(p);
     const analysis = new AnalysisPanel(p);
@@ -68,15 +84,24 @@ export class App {
     p.on('view', () => this.syncToolbar());
     p.on('tool', () => this.syncToolbar());
     p.on('settings', () => this.syncToolbar());
+    p.on('room', () => this.syncToolbar());
     p.on('history', (hs) => { this.undoBtn.disabled = !hs.canUndo; this.redoBtn.disabled = !hs.canRedo; });
     p.on('plan', () => this.syncVariantSelect());
     p.on('variants', () => this.syncVariantSelect());
+    p.on('project', () => {
+      this.projects.refresh();
+      this.syncVariantSelect();
+      this.syncToolbar();
+      delete this.root.dataset.mobilePanel;
+      this.applyCollapse();
+    });
     this.syncToolbar();
     this.undoBtn.disabled = true;
     this.redoBtn.disabled = true;
     this.syncVariantSelect();
     this.applyCollapse();
     if (p.report) p.emit('analysis', p.report);
+    if (p.showProjectWelcome) this.projects.show();
     window.addEventListener('keydown', (e) => {
       if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
       if (e.key === '?') this.showHelp();
@@ -86,10 +111,10 @@ export class App {
   private buildToolbar() {
     const p = this.planner;
     const tb = this.toolbar;
-    const btn = (svg: string, title: string, on: () => void, cls = '') => h('button', { class: `tb-btn ${cls}`, title, onclick: on }, icon(svg)) as HTMLButtonElement;
+    const btn = (svg: string, title: string, on: () => void, cls = '') => h('button', { class: `tb-btn ${cls}`, title, 'aria-label': title, onclick: on }, icon(svg));
     const group = (...els: Node[]) => h('div', { class: 'tb-group' }, ...els);
 
-    const brand = h('div', { class: 'brand' }, h('span', { class: 'logo', html: '<svg viewBox="0 0 32 32" width="20" height="20"><rect width="32" height="32" rx="7" fill="#2a2a2d"/><path d="M8 23V12l8-5 8 5v11" fill="none" stroke="#e8c79a" stroke-width="2.4" stroke-linejoin="round"/><path d="M12 23v-6h8v6" fill="none" stroke="#e8c79a" stroke-width="2"/></svg>' }), h('div', null, h('b', null, 'WG-Zimmer'), h('span', null, 'Interior Planner')));
+    const brand = h('div', { class: 'brand' }, icon(I.home, 'brand-mark'), h('b', null, 'Raumplaner'));
 
     this.variantSelect.addEventListener('change', () => {
       const v = this.variantSelect.value;
@@ -101,6 +126,7 @@ export class App {
       btn(I.save, 'Variante speichern', () => openSaveDialog(p)),
       btn(I.columns, 'Varianten vergleichen', () => openCompare(p)),
     );
+    variants.classList.add('project-variant-actions');
 
     const views: [ViewMode, string, string][] = [
       ['perspective', I.persp, 'Perspektive / Orbit (1)'],
@@ -108,8 +134,8 @@ export class App {
       ['iso', I.iso, 'Isometrische Architekturansicht (3)'],
       ['walk', I.walk, 'Begehen: WASD + Maus ziehen (4)'],
       ['desk', I.desk, 'Sitzperspektive Schreibtisch (5)'],
-      ['couch', I.sofa, 'Sitzperspektive Couch (6)'],
-      ['bed', I.bed, 'Liegeperspektive Hochbett (7)'],
+      ['couch', I.sofa, 'Sitzperspektive (6)'],
+      ['bed', I.bed, 'Liegeperspektive Bett (7)'],
     ];
     const viewGroup = group(...views.map(([m, svg, t]) => {
       const b = btn(svg, t, () => p.setView(m));
@@ -138,7 +164,7 @@ export class App {
       ['showBeam', I.beam, 'Projektionskegel'],
       ['showSightlines', I.eye, 'Sichtachsen Couch/Bett'],
       ['showHeatmap', I.heat, 'Laufweg-Heatmap'],
-      ['showPaths', I.path, 'Wege von der Tür'],
+      ['showPaths', I.path, 'Laufwege einblenden'],
     ];
     const toggleGroup = group(...toggles.map(([k, svg, t]) => {
       const b = btn(svg, t, () => p.setSettings({ [k]: !p.settings[k] } as Partial<Settings>));
@@ -146,8 +172,7 @@ export class App {
       return b;
     }));
     const openAll = btn(I.window, 'Fenster & Türen öffnen/schließen', () => {
-      const s = p.settings;
-      const open = !(s.openWindowInner && s.openBalconyDoor && s.openEntryDoor && s.openTransoms);
+      const open = !this.allOpeningsOpen();
       p.setSettings({ openWindowInner: open, openWindowOuter: open, openBalconyDoor: open, openEntryDoor: open, openTransoms: open });
     });
     const cinema = btn(I.film, 'Kinomodus (C)', () => p.setSettings({ cinema: !p.settings.cinema }));
@@ -167,24 +192,30 @@ export class App {
       file.value = '';
     });
 
-    tb.append(
-      group(btn(I.panelLeft, 'Linke Seitenleiste', () => this.toggleSide('left'), 'side-left')),
+    this.projectBar.append(
       brand,
+      this.projects.el,
       variants,
+      h('div', { class: 'tb-spacer' }),
+      group(
+        btn(I.upload, 'JSON als Projekt importieren', () => file.click()),
+        btn(I.download, 'Projekt als JSON exportieren', () => p.exportJSON()),
+        btn(I.camera, 'Screenshot (PNG)', () => p.screenshot()),
+        btn(I.film, 'Automatische Kamerafahrt und Video', () => this.trailer.open()),
+        btn(I.info, 'Tastenkürzel (?)', () => this.showHelp(), 'desktop-help'),
+        file,
+      ),
+      group(
+        btn(I.panelLeft, 'Möbel und Raum', () => this.toggleSide('left'), 'side-left'),
+        btn(I.panelRight, 'Eigenschaften und Analyse', () => this.toggleSide('right'), 'side-right'),
+      ),
+    );
+    tb.append(
       viewGroup,
       toolGroup,
       toggleGroup,
       group(openAll, light, cinema, whiteBtn),
       group(this.undoBtn, this.redoBtn),
-      h('div', { class: 'tb-spacer' }),
-      group(
-        btn(I.upload, 'JSON importieren', () => file.click()),
-        btn(I.download, 'JSON exportieren', () => p.exportJSON()),
-        btn(I.camera, 'Screenshot (PNG)', () => p.screenshot()),
-        btn(I.info, 'Tastenkürzel (?)', () => this.showHelp()),
-        file,
-      ),
-      group(btn(I.panelRight, 'Rechte Seitenleiste', () => this.toggleSide('right'), 'side-right')),
     );
     this.openAllBtn = openAll;
   }
@@ -197,11 +228,22 @@ export class App {
     for (const [m, b] of this.toolButtons) b.classList.toggle('active', p.tool === m);
     for (const { key, el } of this.toggleButtons) el.classList.toggle('active', !!p.settings[key]);
     const s = p.settings;
-    this.openAllBtn.classList.toggle('active', s.openWindowInner && s.openBalconyDoor && s.openEntryDoor && s.openTransoms);
+    this.openAllBtn.disabled = !p.room.openings.length;
+    this.openAllBtn.classList.toggle('active', this.allOpeningsOpen());
     this.root.classList.toggle('cinema', s.cinema);
     this.whiteBtn?.classList.toggle('active', s.visualMode === 'white');
     this.updateHud();
     this.updateHint();
+  }
+
+  private allOpeningsOpen() {
+    const { room, settings: s } = this.planner;
+    return room.openings.length > 0 && room.openings.every((op) => op.leaves.every((leaf) => {
+      if (leaf.part === 'transom') return s.openTransoms;
+      if (op.id === 'entryDoor') return s.openEntryDoor;
+      if (op.id === 'balconyDoor') return s.openBalconyDoor;
+      return leaf.layer === 'inner' ? s.openWindowInner : s.openWindowOuter;
+    }));
   }
 
   private syncVariantSelect() {
@@ -210,7 +252,8 @@ export class App {
     const og1 = h('optgroup', { label: 'Einrichtungskonzepte' }, ...PRESETS.map((pr) => h('option', { value: `preset:${pr.id}` }, `${pr.letter} · ${pr.name}`)));
     const og2 = h('optgroup', { label: 'Gespeichert' }, ...p.variants.map((v) => h('option', { value: `saved:${v.id}` }, v.name)));
     const cur = h('option', { value: 'current', disabled: true }, `● ${p.plan.name}`);
-    this.variantSelect.append(cur, og1);
+    this.variantSelect.append(cur);
+    if (!p.isCustomProject) this.variantSelect.append(og1);
     if (p.variants.length) this.variantSelect.append(og2);
     this.variantSelect.value = 'current';
   }
@@ -224,7 +267,7 @@ export class App {
       walk: 'Begehen · WASD/Pfeile laufen · Shift schneller · Maus ziehen = umsehen',
       desk: 'Am Schreibtisch · Maus ziehen = umsehen · Rad = Brennweite',
       couch: 'Auf der Couch · Maus ziehen = umsehen · Rad = Brennweite',
-      bed: 'Im Hochbett · Maus ziehen = umsehen · Rad = Brennweite',
+      bed: 'Im Bett · Maus ziehen = umsehen · Rad = Brennweite',
     };
     clear(this.viewHud);
     this.viewHud.append(h('span', null, labels[p.rig.mode]));
@@ -275,6 +318,10 @@ export class App {
   }
 
   private toggleSide(side: 'left' | 'right') {
+    if (matchMedia('(max-width: 760px)').matches) {
+      this.root.dataset.mobilePanel = this.root.dataset.mobilePanel === side ? '' : side;
+      return;
+    }
     const p = this.planner;
     if (side === 'left') p.setSettings({ leftCollapsed: !p.settings.leftCollapsed });
     else p.setSettings({ rightCollapsed: !p.settings.rightCollapsed });
@@ -297,7 +344,7 @@ export class App {
 
   private showHelp() {
     const rows: [string, string][] = [
-      ['1–7', 'Ansichten: Perspektive, Draufsicht, Isometrie, Begehen, Schreibtisch, Couch, Hochbett'],
+      ['1–7', 'Perspektive, Draufsicht, Isometrie, Begehen, Schreibtisch, Sitzmöbel, Bett'],
       ['V / G / E / M', 'Werkzeug: Auswählen, Verschieben, Drehen, Messen'],
       ['Ziehen', 'Möbel verschieben (rastet an Raster und Wänden ein, Alt = frei)'],
       ['R / ⇧R', 'Auswahl um 15° / 90° drehen'],

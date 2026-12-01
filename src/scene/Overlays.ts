@@ -45,6 +45,11 @@ function disposeGroup(g: THREE.Group) {
   g.traverse((o) => {
     const m = o as THREE.Mesh;
     m.geometry?.dispose();
+    const materials = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
+    for (const material of materials as THREE.MeshBasicMaterial[]) {
+      material.map?.dispose();
+      material.dispose();
+    }
     if (o instanceof CSS2DObject) o.element.remove();
   });
   g.clear();
@@ -97,10 +102,18 @@ export class Overlays {
   /** In Ich-Perspektiven werden Analyse-Overlays ausgeblendet */
   private fp = false;
   private cinema = false;
+  private transformPreview = false;
 
   setPerspectiveMode(fp: boolean, cinema: boolean) {
+    if (fp === this.fp && cinema === this.cinema) return;
     this.fp = fp;
     this.cinema = cinema;
+    this.applyHidden();
+  }
+
+  setTransformPreview(on: boolean) {
+    if (this.transformPreview === on) return;
+    this.transformPreview = on;
     this.applyHidden();
   }
 
@@ -109,8 +122,8 @@ export class Overlays {
       g.visible = !h;
       g.traverse((o) => { if (o instanceof CSS2DObject) o.visible = !h; });
     };
-    for (const g of [this.collisions, this.zones, this.heat, this.paths, this.sight, this.dims]) hide(g, this.fp);
-    hide(this.beam, this.fp && !this.cinema);
+    for (const g of [this.collisions, this.zones, this.heat, this.paths, this.sight, this.dims]) hide(g, this.fp || this.transformPreview);
+    hide(this.beam, this.transformPreview || (this.fp && !this.cinema));
     if (this.fp) this.beam.traverse((o) => { if (o instanceof CSS2DObject) o.visible = false; });
   }
 
@@ -196,10 +209,10 @@ export class Overlays {
         blending: s.cinema ? THREE.AdditiveBlending : THREE.NormalBlending,
       }));
       this.beam.add(cone);
-      const lines: V3[] = [];
-      for (const c of cs) lines.push(pr.lens, [c.x, c.y, c.z]);
-      const lg = new THREE.BufferGeometry().setFromPoints(lines.map((p) => new THREE.Vector3(...p)));
       if (!s.cinema) {
+        const lines: V3[] = [];
+        for (const c of cs) lines.push(pr.lens, [c.x, c.y, c.z]);
+        const lg = new THREE.BufferGeometry().setFromPoints(lines.map((p) => new THREE.Vector3(...p)));
         this.beam.add(new THREE.LineSegments(lg, lineMat(blockedAny ? COL.bad : 0xd9b75a, 0.6)));
         this.beam.add(polyline([...pr.actual.corners, pr.actual.corners[0]], 0xd9b75a, 0.9));
       }

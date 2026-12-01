@@ -11,14 +11,13 @@ export class MaterialLibrary implements MaterialProvider {
   private cache = new Map<string, THREE.Material>();
   private factories = new Map<string, Factory>();
   private warned = new Set<string>();
-  readonly testPattern: THREE.Texture;
+  private patternTexture: THREE.Texture | null = null;
   readonly screenSurface: THREE.MeshStandardMaterial;
   readonly monitorScreen: THREE.MeshStandardMaterial;
   readonly monitorScreen2: THREE.MeshStandardMaterial;
   private desktops: THREE.Texture[];
 
   constructor() {
-    this.testPattern = testPatternTexture();
     this.screenSurface = new THREE.MeshStandardMaterial({ color: 0xf4f4f2, roughness: 0.92, metalness: 0, emissive: 0x000000 });
     this.monitorScreen = new THREE.MeshStandardMaterial({ color: 0x07080a, roughness: 0.18, metalness: 0.1, emissive: 0x000000 });
     this.cache.set('screenSurface', this.screenSurface);
@@ -27,6 +26,10 @@ export class MaterialLibrary implements MaterialProvider {
     this.cache.set('monitorScreen', this.monitorScreen);
     this.cache.set('monitorScreen2', this.monitorScreen2);
     this.register();
+  }
+
+  get testPattern(): THREE.Texture {
+    return this.patternTexture ??= testPatternTexture();
   }
 
   /** Bodenbelag nach Raumkonfiguration */
@@ -87,9 +90,14 @@ export class MaterialLibrary implements MaterialProvider {
 
   /** Kinomodus: Testbild auf der Leinwand, Monitore aus */
   setCinema(on: boolean, intensity = 1) {
+    const texture = on ? this.testPattern : null;
+    if (this.screenSurface.map === texture) {
+      if (on) this.screenSurface.emissiveIntensity = 1.15 * intensity;
+      return;
+    }
     if (on) {
-      this.screenSurface.map = this.testPattern;
-      this.screenSurface.emissiveMap = this.testPattern;
+      this.screenSurface.map = texture;
+      this.screenSurface.emissiveMap = texture;
       this.screenSurface.emissive.set(0xffffff);
       this.screenSurface.emissiveIntensity = 1.15 * intensity;
       this.screenSurface.color.set(0xffffff);
@@ -105,8 +113,10 @@ export class MaterialLibrary implements MaterialProvider {
   /** Monitore an: Desktop-Inhalt als Leuchtbild; aus: dunkles Glas */
   setMonitorsOn(on: boolean) {
     [this.monitorScreen, this.monitorScreen2].forEach((m, i) => {
-      m.map = on ? this.desktops[i] : null;
-      m.emissiveMap = on ? this.desktops[i] : null;
+      const texture = on ? this.desktops[i] : null;
+      if (m.map === texture) return;
+      m.map = texture;
+      m.emissiveMap = texture;
       m.color.set(on ? 0x000000 : 0x07080a);
       m.emissive.set(on ? 0xffffff : 0x000000);
       m.emissiveIntensity = on ? 0.85 : 0;

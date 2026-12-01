@@ -103,6 +103,7 @@ export const storage = {
 
 /** Gespeicherte/importierte Raumdaten mit neuen Standardfeldern auffüllen */
 export function mergeRoom(r: Partial<RoomConfig>): RoomConfig {
+  if (r.layout === 'custom') return cloneRoomConfig(r as RoomConfig);
   const d = cloneRoomConfig(DEFAULT_ROOM) as unknown as Record<string, unknown>;
   for (const [k, v] of Object.entries(r)) {
     const dv = d[k];
@@ -165,9 +166,11 @@ export interface ExportFile {
   format: typeof EXPORT_FORMAT;
   version: 1;
   exportedAt: string;
+  projectName?: string;
   room: RoomConfig;
   plan: PlanState;
   variants?: SavedVariant[];
+  settings?: Settings;
 }
 
 export function download(filename: string, data: string | Blob, mime = 'application/json') {

@@ -185,6 +185,7 @@ export function buildRoom(room: ResolvedRoom, mats: MaterialLibrary): RoomView {
         if (m.geometry) m.geometry.dispose();
       });
       for (const w of walls) w.material.dispose();
+      roof.material.dispose();
     },
   };
 }
@@ -244,7 +245,7 @@ function buildOpening(op: Opening, seg: Segment, room: ResolvedRoom, mats: Mater
   const g = new THREE.Group();
   g.name = op.label;
   const frameMat = mats.get(op.id === 'entryDoor' ? 'doorLeaf' : 'windowFrame');
-  const fw = op.id === 'window' ? room.config.window.frameWidth / 100 : op.id === 'balconyDoor' ? room.config.balconyDoor.frameWidth / 100 : 0.06;
+  const fw = op.singleWindow ? 0.045 : op.id === 'window' ? room.config.window.frameWidth / 100 : op.id === 'balconyDoor' ? room.config.balconyDoor.frameWidth / 100 : 0.06;
 
   if (op.id === 'entryDoor') {
     // Zarge mit Bekleidung
@@ -256,7 +257,7 @@ function buildOpening(op: Opening, seg: Segment, room: ResolvedRoom, mats: Mater
     // Fensterbank innen
     if (op.id === 'window') g.add(wallBox(seg, op.start - 0.03, op.end + 0.03, op.sill - 0.025, op.sill, -0.12, 0.035, mats.get('windowFrame')));
     if (op.id === 'balconyDoor') g.add(wallBox(seg, op.start, op.end, 0, op.sill + room.config.balconyDoor.thresholdHeight / 100, -0.2, -0.02, mats.get('windowFrame')));
-    const double = op.id === 'window' || room.config.balconyDoor.double;
+    const double = !op.singleWindow && (op.id === 'window' || room.config.balconyDoor.double);
     const layers = double ? [-0.03, -(0.03 + room.config.window.boxDepth / 100)] : [-0.03];
     for (const off of layers) {
       const z0 = off - 0.07, z1 = off;
@@ -330,7 +331,7 @@ function buildLeaf(op: Opening, leaf: Leaf, th: number, mats: MaterialLibrary) {
   // Sprosse (Altbau)
   const glassY0 = panel > 0 ? panel + p * 0.8 : p;
   const midY = (glassY0 + h - p) / 2;
-  if (leaf.part === 'main') box(p, w - p, midY - 0.015, midY + 0.015, fm, th * 0.7);
+  if (leaf.part === 'main' && !op.singleWindow) box(p, w - p, midY - 0.015, midY + 0.015, fm, th * 0.7);
   const glass = new THREE.Mesh(new THREE.PlaneGeometry(w - 2 * p, h - p - glassY0), mats.get('glass'));
   glass.position.set(w / 2, (glassY0 + h - p) / 2, 0);
   glass.castShadow = false;

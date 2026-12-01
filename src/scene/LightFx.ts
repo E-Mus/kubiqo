@@ -76,6 +76,14 @@ const tmpColor = new THREE.Color();
 /** Ein Frame: Intensitäten, Glühen und Lichterketten-Farben setzen */
 export interface LightGate { light: (spec: LightSpec) => boolean; fairy: boolean }
 
+function lightPattern(spec: LightSpec, scene: LightScene): LightPattern {
+  const pattern = spec.anim?.pattern ?? 'steady';
+  if (spec.lock) return pattern;
+  if (spec.group === 'warning') return LIGHT_SCENES[scene]?.warning ?? pattern;
+  if (spec.group === 'accent' && scene === 'party' && pattern === 'steady') return 'rainbow';
+  return pattern;
+}
+
 export function animateFx(fx: ItemFx, t: number, scene: LightScene, on: boolean, chaseCount: number, gate?: LightGate) {
   const sc = LIGHT_SCENES[scene] ?? LIGHT_SCENES.standard;
   const glowLevel = new Map<string, { v: number; color: number }>();
@@ -83,22 +91,21 @@ export function animateFx(fx: ItemFx, t: number, scene: LightScene, on: boolean,
   for (const { light, spec } of fx.lights) {
     on = allOn && (gate ? gate.light(spec) : true);
     const g = spec.group ?? 'lamp';
-    let pat = spec.anim?.pattern ?? 'steady';
+    const pat = lightPattern(spec, scene);
     let phase = spec.anim?.phase ?? 0;
     let speed = spec.anim?.speed ?? 1;
-    if (g === 'warning' && sc.warning && !spec.lock) {
-      pat = sc.warning;
-      if (pat === 'chase') { phase = fx.order / Math.max(1, chaseCount); speed = 0.5; }
+    if (g === 'warning' && sc.warning === 'chase' && !spec.lock) {
+      phase = fx.order / Math.max(1, chaseCount);
+      speed = 0.5;
     }
-    if (g === 'accent' && scene === 'party' && pat === 'steady' && !spec.lock) pat = 'rainbow';
     let v = on ? sc.f[g] * patternValue(pat, t, speed, phase, fx.order) : 0;
     let col = spec.color;
     if (pat === 'rainbow') {
       tmpColor.setHSL(frac(t * (spec.anim?.speed ?? 0.08) * (scene === 'party' ? 3 : 1) + phase), 0.9, 0.55);
       col = tmpColor.getHex();
-      light.color.setHex(col);
       v = on ? sc.f[g] : 0;
     }
+    light.color.setHex(col);
     light.intensity = spec.intensity * v;
     if (spec.glow) {
       const cur = glowLevel.get(spec.glow);
@@ -133,7 +140,10 @@ export function animateFx(fx: ItemFx, t: number, scene: LightScene, on: boolean,
   }
 }
 
-export function fxAnimated(fx: ItemFx, scene: LightScene) {
-  const sc = LIGHT_SCENES[scene];
-  return fx.fairies.length > 0 || fx.lights.some((l) => (l.spec.anim && l.spec.anim.pattern !== 'steady') || (l.spec.group === 'warning' && !!sc?.warning) || (scene === 'party' && l.spec.group === 'accent'));
+export function fxAnimated(fx: ItemFx, scene: LightScene, gate: LightGate) {
+  const sc = LIGHT_SCENES[scene] ?? LIGHT_SCENES.standard;
+  const fairiesAnimate = gate.fairy && sc.f.ambient > 0 && fx.fairies.some((mesh) =>
+    ['twinkle', 'pulse', 'chase', 'blink'].includes(sc.fairy ?? mesh.userData.fairy.pattern));
+  return fairiesAnimate || fx.lights.some(({ spec }) =>
+    gate.light(spec) && sc.f[spec.group ?? 'lamp'] > 0 && lightPattern(spec, scene) !== 'steady');
 }

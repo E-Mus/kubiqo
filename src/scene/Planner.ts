@@ -6,24 +6,27 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import type { FurnitureType, ItemState, Params, PlanState, Settings, ToolMode, V2, V3, ViewMode } from '../core/types';
 import { add, dot, mul, norm, raySegment, rotFacing, rotY, sub } from '../core/math2d';
 import { cloneRoomConfig, resolveRoom, type ResolvedRoom, type RoomConfig, type Segment } from '../config/room';
-import { Emitter, History, mergeRoom, download, downloadDataURL, normalizePlan, storage, uid, EXPORT_FORMAT, type ExportFile, type SavedVariant } from '../core/store';
+import { Emitter, History, mergeRoom, download, downloadDataURL, normalizePlan, uid, EXPORT_FORMAT, type ExportFile, type SavedVariant } from '../core/store';
+import { createProjectRoom, getProjectSetup, newProjectSettings, openProjectWorkspace, projectSummaries, validateProjectSetup, writeProjectWorkspace, type ProjectRecord, type ProjectSetup } from '../core/projects';
+import { findFreeSpot } from '../layouts/placement';
+import { buildStarterPlan } from '../layouts/starters';
 import { buildItem, collidersFor, getDef, withDefaults } from '../furniture/registry';
 import type { BuildContext } from '../furniture/types';
 import { analyzePlan, aimRotation, buildCtx, screenRect, type Report } from '../analysis/analysis';
-import { allWorldBoxes, boxesOverlap, effectiveY, itemClearZones, itemWorldBoxes, leafFreeFraction, leafZone, localToWorld, localToWorld3 } from '../collision/collision';
-import { convexOverlap } from '../core/math2d';
-import { signedDistToPolygon, pointInPolygon } from '../core/math2d';
+import { allWorldBoxes, effectiveY, itemWorldBoxes, leafFreeFraction, localToWorld, localToWorld3 } from '../collision/collision';
+import { pointInPolygon } from '../core/math2d';
 import { MaterialLibrary } from '../render/materials';
 import { Viewport } from '../render/Viewport';
-import { buildRoom, type RoomView } from '../room/RoomBuilder';
+import { buildRoom, type LeafView, type RoomView } from '../room/RoomBuilder';
 import { CameraRig, isTyping } from './CameraRig';
 import { Overlays } from './Overlays';
-import { PRESETS, getPreset } from '../layouts/presets';
+import { getPreset } from '../layouts/presets';
 import { maximizeCinema } from '../analysis/cinemaAssist';
 import { animateFx, collectFx, fxAnimated, type ItemFx, type LightGate, type LightScene } from './LightFx';
 
 export interface PlannerEvents extends Record<string, unknown> {
   plan: PlanState;
+  project: string;
   selection: string | null;
   settings: Settings;
   room: ResolvedRoom;
@@ -42,6 +45,7 @@ export interface PlannerEvents extends Record<string, unknown> {
 interface ItemObject {
   root: THREE.Group;
   inner: THREE.Group;
+  type: FurnitureType;
   key: string;
   fx: ItemFx;
 }
@@ -59,9 +63,12 @@ export class Planner extends Emitter<PlannerEvents> {
   tool: ToolMode = 'select';
   report: Report | null = null;
   variants: SavedVariant[];
+  readonly showProjectWelcome: boolean;
+  private workspace: ReturnType<typeof openProjectWorkspace>['workspace'];
   measurements: { a: V3; b: V3 }[] = [];
   private measurePending: V3 | null = null;
   private history = new History();
+  private projectHistories = new Map<string, History>();
   private roomView: RoomView | null = null;
   private items = new Map<string, ItemObject>();
   private itemsRoot = new THREE.Group();
@@ -70,29 +77,45 @@ export class Planner extends Emitter<PlannerEvents> {
   private grid: THREE.Group;
   private raycaster = new THREE.Raycaster();
   private editSnapshot: { plan: string; room: string } | null = null;
-  private drag: { id: string; offset: V2; plane: THREE.Plane; moved: boolean } | null = null;
-  private pointerDown: { x: number; y: number; hit: string | null } | null = null;
+  private drag: { id: string; offset: V2; moved: boolean } | null = null;
+  private pointerDown: { pointerId: number; x: number; y: number; hit: string | null } | null = null;
+  private pointerMove: PointerEvent | null = null;
+  private transformActive = false;
   private analysisTimer = 0;
-  private lastAnalysis = 0;
   private needsRender = true;
-  private clock = new THREE.Clock();
+  private frame = 0;
+  private frameTime: number | null = null;
+  private cameraChangedAt = -Infinity;
+  private qualityPending = false;
+  private qualityTimer = 0;
+  private startedAt = performance.now();
+  private lastLightFrame = -Infinity;
   private persistTimer = 0;
 
   constructor(private container: HTMLElement) {
     super();
     this.viewport = new Viewport(container);
-    this.settings = storage.loadSettings();
-    this.roomConfig = storage.loadRoom();
+    const { workspace, welcome } = openProjectWorkspace();
+    this.workspace = workspace;
+    this.showProjectWelcome = welcome;
+    const project = workspace.projects.find((p) => p.id === workspace.activeId)!;
+    this.settings = project.settings;
+    this.roomConfig = project.room;
     this.room = resolveRoom(this.roomConfig);
-    this.variants = storage.loadVariants();
-    this.plan = storage.loadPlan() ?? PRESETS[0].build();
+    this.variants = project.variants;
+    this.plan = project.plan;
+    window.addEventListener('pagehide', () => this.flushProject());
+    this.persist();
 
     const scene = this.viewport.scene;
     this.itemsRoot.name = 'Möbel';
     scene.add(this.itemsRoot, this.overlays.root);
 
     this.rig = new CameraRig(this.viewport.canvas, () => this.room);
-    this.rig.onChange = () => (this.needsRender = true);
+    this.rig.onChange = () => {
+      this.cameraChangedAt = performance.now();
+      this.requestRender();
+    };
     this.rig.eyeHeight = this.settings.userHeight * 0.935;
 
     this.gizmo = new TransformControls(this.rig.camera, this.viewport.canvas);
@@ -103,7 +126,7 @@ export class Planner extends Emitter<PlannerEvents> {
       if (dragging) this.beginEdit(); else this.endEdit();
     });
     this.gizmo.addEventListener('objectChange', () => this.onGizmoChange());
-    this.gizmo.addEventListener('change', () => (this.needsRender = true));
+    this.gizmo.addEventListener('change', () => this.requestRender());
     const helper = this.gizmo.getHelper();
     helper.traverse((o) => { o.userData.noPick = true; o.userData.noAO = true; });
     scene.add(helper);
@@ -124,7 +147,7 @@ export class Planner extends Emitter<PlannerEvents> {
     this.buildRoomView();
     this.syncItems();
     this.applySettings();
-    this.rig.setMode('perspective');
+    this.rig.setMode(this.isCustomProject ? 'top' : 'perspective');
     this.updateGizmoCamera();
     this.bindPointer();
     this.bindKeys();
@@ -132,7 +155,7 @@ export class Planner extends Emitter<PlannerEvents> {
     ro.observe(container);
     this.resize();
     this.analyzeNow();
-    this.loop();
+    this.requestRender();
   }
 
   // ---------------------------------------------------------------------------
@@ -175,6 +198,13 @@ export class Planner extends Emitter<PlannerEvents> {
       this.emitHistory();
     }
     this.editSnapshot = null;
+    if (this.transformActive) {
+      this.transformActive = false;
+      this.overlays.setTransformPreview(false);
+      this.syncItems();
+      this.applyOpenings();
+      this.emit('plan', this.plan);
+    }
     this.persist();
     this.analyzeNow();
   }
@@ -200,19 +230,24 @@ export class Planner extends Emitter<PlannerEvents> {
   private afterPlanChange(live = false) {
     this.syncItems();
     this.applyOpenings();
-    this.updateSelectionBox();
     this.emit('plan', this.plan);
     if (live) this.analyzeSoon(70);
     else this.analyzeNow();
-    this.needsRender = true;
+    this.requestRender();
   }
 
   private persist() {
     clearTimeout(this.persistTimer);
-    this.persistTimer = window.setTimeout(() => {
-      storage.savePlan(this.plan);
-      storage.saveRoom(this.roomConfig);
-    }, 150);
+    this.persistTimer = window.setTimeout(() => this.flushProject(), 150);
+  }
+
+  private flushProject() {
+    clearTimeout(this.persistTimer);
+    const p = this.activeProject;
+    Object.assign(p, { plan: this.plan, room: this.roomConfig, variants: this.variants, settings: this.settings });
+    if (!writeProjectWorkspace(this.workspace)) {
+      this.emit('toast', { text: 'Speicher voll oder gesperrt. Sichere dieses Projekt als JSON.', kind: 'error' });
+    }
   }
 
   private emitHistory() {
@@ -230,6 +265,102 @@ export class Planner extends Emitter<PlannerEvents> {
   }
 
   // ---------------------------------------------------------------------------
+  // Projekte
+  // ---------------------------------------------------------------------------
+  private get activeProject() {
+    return this.workspace.projects.find((project) => project.id === this.workspace.activeId)!;
+  }
+
+  get isCustomProject() { return this.roomConfig.layout === 'custom'; }
+
+  listProjects() {
+    const projects = this.workspace.projects.map((p) => p.id === this.workspace.activeId
+      ? { ...p, room: this.roomConfig, plan: this.plan } : p);
+    return projectSummaries({ ...this.workspace, projects });
+  }
+
+  getProjectRoom(id: string) {
+    const p = this.workspace.projects.find((project) => project.id === id);
+    if (p) return getProjectSetup(p.name, p.id === this.workspace.activeId ? this.roomConfig : p.room);
+  }
+
+  createProject(setup: ProjectSetup) {
+    const room = createProjectRoom(setup);
+    const settings = newProjectSettings();
+    const { plan, skipped } = buildStarterPlan(setup, resolveRoom(room), settings);
+    this.addProject({ id: uid('project'), name: setup.name.trim(), room, plan, settings, variants: [] });
+    if (skipped.length) this.emit('toast', { text: `Kein freier Platz für ${skipped.join(', ')}` });
+  }
+
+  duplicateProject(id: string, name: string) {
+    this.flushProject();
+    const project = this.workspace.projects.find((p) => p.id === id);
+    if (project) this.addProject({ ...structuredClone(project), id: uid('project'), name: name.trim() });
+  }
+
+  renameProject(id: string, name: string) {
+    const project = this.workspace.projects.find((p) => p.id === id);
+    if (!project || !name.trim()) return;
+    project.name = name.trim();
+    this.flushProject();
+    this.emit('project', this.workspace.activeId);
+  }
+
+  editProjectRoom(id: string, setup: ProjectSetup) {
+    const project = this.workspace.projects.find((p) => p.id === id);
+    if (!project || (id === this.workspace.activeId ? !this.isCustomProject : project.room.layout !== 'custom')) return;
+    const room = createProjectRoom({ ...setup, name: project.name }, id === this.workspace.activeId ? this.roomConfig : project.room);
+    if (id === this.workspace.activeId) this.setRoomConfig(room);
+    else project.room = room;
+    this.flushProject();
+    this.emit('project', this.workspace.activeId);
+  }
+
+  private addProject(project: ProjectRecord) {
+    this.workspace.projects.push(project);
+    this.openProject(project.id);
+  }
+
+  openProject(id: string) {
+    if (id === this.workspace.activeId) return;
+    const next = this.workspace.projects.find((p) => p.id === id);
+    if (!next) return;
+    this.finishInteraction();
+    this.flushProject();
+    this.projectHistories.set(this.workspace.activeId, this.history);
+    this.history = this.projectHistories.get(id) ?? new History();
+    this.workspace.activeId = id;
+    this.timelapse = false;
+    this.measurePending = null;
+    this.measurements = [];
+    this.drawMeasure(null);
+    this.select(null);
+    this.roomConfig = next.room;
+    this.room = resolveRoom(next.room);
+    this.plan = next.plan;
+    this.variants = next.variants;
+    this.settings = next.settings;
+    this.mats.setWhite(this.settings.visualMode === 'white');
+    this.buildRoomView();
+    this.syncItems(true);
+    this.applySettings();
+    if (this.isCustomProject) this.setView('top');
+    else {
+      this.rig.setMode('perspective', { eye: [4.6, 5.4, 8.9] });
+      this.setView('perspective');
+    }
+    this.setTool('select');
+    this.emit('room', this.room);
+    this.emit('settings', this.settings);
+    this.emit('variants', this.variants);
+    this.emit('plan', this.plan);
+    this.emitHistory();
+    this.analyzeNow();
+    this.flushProject();
+    this.emit('project', id);
+  }
+
+  // ---------------------------------------------------------------------------
   // Raum
   // ---------------------------------------------------------------------------
   private buildRoomView() {
@@ -240,9 +371,10 @@ export class Planner extends Emitter<PlannerEvents> {
     this.roomView = buildRoom(this.room, this.mats);
     this.viewport.scene.add(this.roomView.group);
     this.viewport.setupWindowLights(this.roomView);
+    this.viewport.updateLighting(this.settings, this.room);
     this.applyOpenings(true);
     this.buildGrid();
-    this.needsRender = true;
+    this.requestRender();
   }
 
   setRoomConfig(cfg: RoomConfig, opts: { live?: boolean } = {}) {
@@ -263,6 +395,10 @@ export class Planner extends Emitter<PlannerEvents> {
   }
 
   private buildGrid() {
+    for (const line of this.grid.children as THREE.LineSegments[]) {
+      line.geometry.dispose();
+      (line.material as THREE.Material).dispose();
+    }
     this.grid.clear();
     const b = this.room.bounds;
     const pad = 0.5;
@@ -294,13 +430,14 @@ export class Planner extends Emitter<PlannerEvents> {
     const ctx = this.ctx;
     const seen = new Set<string>();
     const screen = this.plan.items.find((i) => i.type === 'screen' && i.visible);
+    const screenCenter = screen ? screenRect(screen, ctx).center : null;
     const lightsOn = this.lightsOn();
     for (const it of this.plan.items) {
       seen.add(it.id);
       const key = it.type + JSON.stringify(it.params) + ctx.ceiling + ctx.userHeight + (lightsOn ? 'L' : '');
       let obj = this.items.get(it.id);
       if (!obj || obj.key !== key || force) {
-        if (obj) { this.itemsRoot.remove(obj.root); disposeTree(obj.inner); }
+        if (obj) this.disposeItem(obj);
         const built = buildItem(it, ctx, this.mats);
         const root = new THREE.Group();
         root.name = it.name;
@@ -324,27 +461,42 @@ export class Planner extends Emitter<PlannerEvents> {
           // Lichter aus: nur Glas/Glühen registrieren (dunkel)
           for (const l of def.lights(it.params, ctx)) fx.lights.push({ light: new THREE.PointLight(0, 0), spec: l });
         }
-        obj = { root, inner: built.group, key, fx };
+        obj = { root, inner: built.group, type: it.type, key, fx };
         this.items.set(it.id, obj);
         this.itemsRoot.add(root);
       }
+      obj.root.name = it.name;
       obj.root.visible = it.visible;
-      obj.root.position.set(it.x, effectiveY(it, ctx), it.z);
-      let rot = it.rot;
-      if (it.type === 'projector' && it.params.autoAim && screen) rot = aimRotation(it, screenRect(screen, ctx).center);
-      obj.root.rotation.y = rot;
+      this.syncItemPosition(it, obj, ctx, screenCenter);
     }
     for (const [id, obj] of this.items) {
       if (seen.has(id)) continue;
-      this.itemsRoot.remove(obj.root);
-      disposeTree(obj.inner);
+      this.disposeItem(obj);
       this.items.delete(id);
     }
     this.updateLightOrder();
     this.animateLights(true);
     if (this.selection && this.gizmo.object && !this.items.get(this.selection)) this.gizmo.detach();
     this.attachGizmo();
-    this.needsRender = true;
+    this.updateSelectionBox();
+    this.viewport.invalidateShadows();
+    this.requestRender();
+  }
+
+  private syncItemPosition(it: ItemState, obj: ItemObject, ctx: BuildContext, screenCenter: V3 | null) {
+    obj.root.position.set(it.x, effectiveY(it, ctx), it.z);
+    obj.root.rotation.y = it.type === 'projector' && it.params.autoAim && screenCenter ? aimRotation(it, screenCenter) : it.rot;
+  }
+
+  private disposeItem(obj: ItemObject) {
+    this.itemsRoot.remove(obj.root);
+    obj.inner.traverse((child) => {
+      const mesh = child as THREE.InstancedMesh;
+      if (mesh.isInstancedMesh) mesh.dispose();
+      mesh.geometry?.dispose();
+    });
+    const materials = new Set([...obj.fx.glows.values()].flat());
+    for (const mat of materials) mat.dispose();
   }
 
   /** Reihenfolge der Warnleuchten im Uhrzeigersinn um die Raummitte (für das Lauflicht) */
@@ -360,28 +512,29 @@ export class Planner extends Emitter<PlannerEvents> {
   /** Kinomodus: alle Leuchten gedimmt an (Kronleuchter aus), unabhängig vom gewählten Lichtmodus */
   private effectiveScene(): LightScene { return this.settings.cinema ? 'cinema' : ((this.settings.lightScene ?? 'standard') as LightScene); }
   private lightsOn() { return this.settings.cinema || this.settings.artificialLight; }
-  private animatedLights = false;
+  private animatedLights: { fx: ItemFx; gate: LightGate }[] = [];
 
   private animateLights(force = false) {
     const s = this.settings;
     const scene = this.effectiveScene();
     const on = this.lightsOn();
-    const t = this.presentation.lightTime ?? this.clock.elapsedTime;
-    let any = false;
+    const t = this.presentation.lightTime ?? (performance.now() - this.startedAt) / 1000;
+    if (!force) {
+      for (const { fx, gate } of this.animatedLights) animateFx(fx, t, scene, true, this.warningCount, gate);
+      return;
+    }
+    this.animatedLights = [];
     const lg: Settings['lightGroups'] = Object.assign({ fairy: true, led: true, tunnel: true, chandelier: true, lamps: true, desk: true }, s.lightGroups);
-    const types = new Map(this.plan.items.map((i) => [i.id, i.type]));
-    for (const [id, o] of this.items) {
-      if (!force && !fxAnimated(o.fx, scene)) continue;
-      const type = types.get(id) ?? '';
+    for (const { root, type, fx } of this.items.values()) {
+      if (!fx.lights.length && !fx.fairies.length && !fx.glows.size) continue;
       const cat = lightCategory(type);
       const gate: LightGate = {
         light: (spec) => (scene === 'cinema' && type === 'chandelier' ? false : lg[spec.glow === 'fairy' ? 'fairy' : spec.glow === 'under' ? 'led' : cat]),
         fairy: scene === 'cinema' && type === 'chandelier' ? false : lg[type === 'chandelier' ? 'chandelier' : 'fairy'],
       };
-      animateFx(o.fx, t, scene, on, this.warningCount, gate);
-      if (fxAnimated(o.fx, scene)) any = true;
+      animateFx(fx, t, scene, on, this.warningCount, gate);
+      if (on && root.visible && fxAnimated(fx, scene, gate)) this.animatedLights.push({ fx, gate });
     }
-    this.animatedLights = any && on;
   }
 
   private nextName(base: string) {
@@ -401,48 +554,19 @@ export class Planner extends Emitter<PlannerEvents> {
       visible: true,
       locked: false,
     };
-    const spot = at ?? this.findFreeSpot(it);
+    const free = at ?? findFreeSpot(it, this.plan, this.room, this.ctx);
+    if (!free && this.isCustomProject) {
+      this.emit('toast', { text: `Kein freier Platz für ${def.label}`, kind: 'error' });
+      return null;
+    }
+    const b = this.room.bounds;
+    const spot = free ?? [(b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2];
     it.x = spot[0];
     it.z = spot[1];
     this.mutate(() => { this.plan.items.push(it); });
     this.select(it.id);
     this.emit('toast', { text: `${def.label} hinzugefügt` });
     return it.id;
-  }
-
-  /** sucht eine kollisionsfreie Position möglichst nahe der Raummitte */
-  private findFreeSpot(it: ItemState): V2 {
-    const ctx = this.ctx;
-    const b = this.room.bounds;
-    const c: V2 = [(b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2];
-    if (getDef(it.type).walkable) return c;
-    const others = allWorldBoxes(this.plan, ctx);
-    // freizuhaltende Bereiche: Fenster-/Türflügel und Fronten anderer Möbel
-    const zones = [
-      ...this.room.openings.flatMap((o) => o.leaves.filter((l) => l.checkCollision).map((l) => leafZone(l))),
-      ...this.plan.items.flatMap((o) => itemClearZones(o)),
-    ];
-    const cands: V2[] = [];
-    for (let x = b.minX + 0.1; x <= b.maxX - 0.1; x += 0.1) for (let z = b.minZ + 0.1; z <= b.maxZ - 0.1; z += 0.1) cands.push([x, z]);
-    cands.sort((p, q) => Math.hypot(p[0] - c[0], p[1] - c[1]) - Math.hypot(q[0] - c[0], q[1] - c[1]));
-    for (const p of cands) {
-      const test = { ...it, x: p[0], z: p[1] };
-      const boxes = itemWorldBoxes(test, ctx);
-      let ok = true;
-      for (const bx of boxes) {
-        for (const cn of bx.corners) if (signedDistToPolygon(cn, this.room.polygon) < 0.01) { ok = false; break; }
-        if (!ok) break;
-        for (const o of others) if (boxesOverlap(bx, o) > 0) { ok = false; break; }
-        if (!ok) break;
-        for (const z of zones) {
-          if (Math.min(z.yMax, bx.yMax) - Math.max(z.yMin, bx.yMin) <= 0) continue;
-          if (convexOverlap(z.polygon, bx.corners) > 0.002) { ok = false; break; }
-        }
-        if (!ok) break;
-      }
-      if (ok) return p;
-    }
-    return c;
   }
 
   duplicate(id: string | null = this.selection) {
@@ -501,7 +625,7 @@ export class Planner extends Emitter<PlannerEvents> {
     this.updateSelectionBox();
     this.updateDimensions();
     this.emit('selection', id);
-    this.needsRender = true;
+    this.requestRender();
   }
 
   private attachGizmo() {
@@ -530,11 +654,35 @@ export class Planner extends Emitter<PlannerEvents> {
       const s = this.snapPosition(it, pos, rot, false);
       pos = s.pos; rot = s.rot;
     }
+    this.moveItem(it, pos, rot);
+  }
+
+  private moveItem(it: ItemState, pos: V2, rotation: number) {
+    const obj = this.items.get(it.id);
+    if (!obj) return;
     this.beginEdit();
     it.x = pos[0];
     it.z = pos[1];
-    it.rot = normRot(rot);
-    this.afterPlanChange(true);
+    it.rot = normRot(rotation);
+    const ctx = this.ctx;
+    const screen = this.plan.items.find((i) => i.type === 'screen' && i.visible);
+    const screenCenter = screen ? screenRect(screen, ctx).center : null;
+    this.syncItemPosition(it, obj, ctx, screenCenter);
+    if (it.id === screen?.id) {
+      for (const projector of this.plan.items) {
+        const projectorObj = this.items.get(projector.id);
+        if (projector.type === 'projector' && projector.params.autoAim && projectorObj) {
+          this.syncItemPosition(projector, projectorObj, ctx, screenCenter);
+        }
+      }
+    }
+    if (!this.transformActive) {
+      this.transformActive = true;
+      this.overlays.setTransformPreview(true);
+    }
+    this.updateSelectionBox();
+    this.viewport.invalidateShadows();
+    this.requestRender();
   }
 
   private updateGizmoCamera() {
@@ -606,10 +754,10 @@ export class Planner extends Emitter<PlannerEvents> {
     const scr = this.plan.items.find((i) => i.type === 'screen' && i.visible);
     const screenCenter = scr ? screenRect(scr, ctx).center : null;
     if (mode === 'desk' || mode === 'couch' || mode === 'bed') {
-      const type = mode === 'desk' ? 'desk' : mode === 'couch' ? 'couch' : 'loftBed';
-      let it = this.plan.items.find((i) => i.type === type && i.visible);
-      if (!it && mode === 'couch') it = this.plan.items.find((i) => i.type === 'armchair' && i.visible);
-      if (!it) { this.emit('toast', { text: `Kein ${mode === 'desk' ? 'Schreibtisch' : mode === 'couch' ? 'Sitzmöbel' : 'Hochbett'} im Plan`, kind: 'error' }); return; }
+      const types = mode === 'desk' ? ['desk', 'writingDesk'] : mode === 'couch'
+        ? ['couch', 'armchair', 'sofaElement', 'diningChair'] : ['loftBed', 'bed'];
+      const it = types.map((type) => this.plan.items.find((i) => i.type === type && i.visible)).find(Boolean);
+      if (!it) { this.emit('toast', { text: `Kein ${mode === 'desk' ? 'Schreibtisch' : mode === 'couch' ? 'Sitzmöbel' : 'Bett'} im Plan`, kind: 'error' }); return; }
       const anchors = getDef(it.type).anchors?.(it.params, ctx) ?? [];
       let a = anchors[0];
       if (mode === 'couch' && anchors.length) {
@@ -674,33 +822,33 @@ export class Planner extends Emitter<PlannerEvents> {
   }
 
   setSettings(patch: Partial<Settings>) {
-    const prevLights = (this.settings.artificialLight !== patch.artificialLight && patch.artificialLight !== undefined) || (patch.lightScene !== undefined && patch.lightScene !== this.settings.lightScene);
-    const prevCinema = patch.cinema !== undefined && patch.cinema !== this.settings.cinema;
+    const previous = this.settings;
+    const lightsWereOn = this.lightsOn();
     const userH = patch.userHeight !== undefined && patch.userHeight !== this.settings.userHeight;
     const visualChanged = patch.visualMode !== undefined && patch.visualMode !== this.settings.visualMode;
     this.settings = { ...this.settings, ...patch };
-    storage.saveSettings(this.settings);
+    this.persist();
     if (visualChanged) {
       // gleiche Geometrie, nur andere Materialien: Raum und Möbel neu aufbauen, Zustand bleibt
       this.mats.setWhite(this.settings.visualMode === 'white');
       this.buildRoomView();
       this.syncItems(true);
     }
-    if (prevLights || prevCinema || userH) this.syncItems();
+    if (!visualChanged && (lightsWereOn !== this.lightsOn() || userH)) this.syncItems();
+    else if (!visualChanged && (previous.cinema !== this.settings.cinema || previous.lightScene !== this.settings.lightScene || previous.lightGroups !== this.settings.lightGroups)) this.animateLights(true);
     this.applySettings();
-    this.animateLights(true);
     if (userH || patch.rightHanded !== undefined) this.analyzeNow();
-    else if (this.report) this.overlays.update(this.report, this.settings, this.room, this.plan, new Map());
+    else if (this.report && overlaySettings.some((key) => previous[key] !== this.settings[key])) this.overlays.update(this.report, this.settings, this.room, this.plan, new Map());
     this.updateDimensions();
     this.emit('settings', this.settings);
-    this.needsRender = true;
+    this.requestRender();
   }
 
   private applySettings() {
     const s = this.settings;
     this.grid.visible = s.gridVisible;
     this.viewport.setAO(s.ambientOcclusion);
-    this.viewport.updateLighting(s, this.room);
+    this.viewport.updateLighting(s, this.room, this.presentation.active);
     this.mats.setCinema(s.cinema);
     this.mats.setMonitorsOn(!s.cinema);
     this.applyOpenings();
@@ -726,7 +874,6 @@ export class Planner extends Emitter<PlannerEvents> {
         target = leafFreeFraction(l, boxes);
       }
       lv.target = target;
-      if (immediate) lv.amount = lv.target;
     }
     // Kastenfenster/-tür: der äußere Flügel öffnet nach innen und kommt nur so weit wie der innere vor ihm
     for (const lv of this.roomView.leaves) {
@@ -735,10 +882,16 @@ export class Planner extends Emitter<PlannerEvents> {
       const outward = lv.leaf.openingId === 'window' ? this.roomConfig.window.outerOpensOutward : this.roomConfig.balconyDoor.outerOpensOutward;
       if (inner && !outward) {
         lv.target = Math.min(lv.target, inner.target);
-        if (immediate) lv.amount = lv.target;
       }
     }
-    this.needsRender = true;
+    if (immediate) {
+      for (const lv of this.roomView.leaves) {
+        lv.amount = lv.target;
+        placeLeaf(lv);
+      }
+      this.viewport.invalidateShadows();
+    }
+    this.requestRender();
   }
 
   /** Wände/Decke abhängig von Kamera ein-/ausblenden */
@@ -748,16 +901,18 @@ export class Planner extends Emitter<PlannerEvents> {
   }
 
   /** Sichtbarkeit von Wänden/Decke/Außenwelt für eine beliebige Kamera (auch Präsentations-Renderings) */
-  applyVisibilityFor(cam: THREE.Camera, fp: boolean, top: boolean) {
+  applyVisibilityFor(cam: THREE.Camera, fp: boolean, top: boolean, cutaway = false) {
     if (!this.roomView) return;
     const s = this.settings;
     const cp = cam.position;
+    let shadowsChanged = false;
     for (const w of this.roomView.walls) {
       let mode: 'solid' | 'ghost' | 'hidden' = 'solid';
       const outside = dot(sub([cp.x, cp.z], w.segment.a), w.segment.normal) < -0.05;
-      if (!fp && !top && outside) mode = s.wallMode === 'auto' ? 'hidden' : s.wallMode === 'ghost' ? 'ghost' : 'solid';
+      if (!fp && !top && outside) mode = cutaway || s.wallMode === 'auto' ? 'hidden' : s.wallMode === 'ghost' ? 'ghost' : 'solid';
       if (s.hiddenWalls.includes(w.index)) mode = 'hidden';
       if (w.mode !== mode) {
+        shadowsChanged = true;
         w.mode = mode;
         const m = w.material;
         m.transparent = mode === 'ghost';
@@ -770,22 +925,29 @@ export class Planner extends Emitter<PlannerEvents> {
         for (const c of w.group.children) if (c.userData.opening) c.visible = mode !== 'hidden' || c.userData.opening === 'window';
       }
     }
-    const ceilVisible = s.ceiling === 'show' || (s.ceiling === 'auto' && (fp || cp.y < this.room.height - 0.05));
+    const ceilVisible = !cutaway && (s.ceiling === 'show' || (s.ceiling === 'auto' && (fp || cp.y < this.room.height - 0.05)));
     const cm = this.roomView.ceiling.material as THREE.Material;
     if (cm.colorWrite !== ceilVisible) { cm.colorWrite = ceilVisible; cm.depthWrite = ceilVisible; cm.needsUpdate = true; }
     this.roomView.ceiling.userData.noAO = !ceilVisible;
     this.roomView.ceiling.userData.noPick = !ceilVisible;
-    this.roomView.ground.visible = fp;
-    if (this.roomView.exterior) this.roomView.exterior.visible = this.presentation.exterior ?? fp;
-    if (this.presentation.active) this.roomView.ground.visible = this.presentation.exterior ?? fp;
+    const exterior = this.presentation.exterior ?? fp;
+    if (this.roomView.ground.visible !== exterior || (this.roomView.exterior && this.roomView.exterior.visible !== exterior)) shadowsChanged = true;
+    this.roomView.ground.visible = exterior;
+    if (this.roomView.exterior) this.roomView.exterior.visible = exterior;
+    if (shadowsChanged) this.viewport.invalidateShadows();
     if (this.presentation.active) return;
-    this.viewport.renderer.clippingPlanes = top && s.sectionEnabled ? [new THREE.Plane(new THREE.Vector3(0, -1, 0), s.sectionHeight)] : [];
+    const clipping = this.viewport.renderer.clippingPlanes;
+    if (top && s.sectionEnabled) {
+      if (!clipping.length || clipping[0].constant !== s.sectionHeight) {
+        this.viewport.renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), s.sectionHeight)];
+      }
+    } else if (clipping.length) this.viewport.renderer.clippingPlanes = [];
   }
 
   private updateProjectorLight() {
     const pl = this.viewport.projectorLight;
     const pr = this.report?.projection;
-    if (!this.settings.cinema || !pr?.lens || !pr.actual) { pl.intensity = 0; return; }
+    if (!this.settings.cinema || !pr?.lens || !pr.actual) { pl.intensity = 0; pl.castShadow = false; return; }
     pl.position.set(...pr.lens);
     pl.target.position.set(...pr.actual.center);
     const d = Math.hypot(pr.actual.center[0] - pr.lens[0], pr.actual.center[1] - pr.lens[1], pr.actual.center[2] - pr.lens[2]);
@@ -793,28 +955,27 @@ export class Planner extends Emitter<PlannerEvents> {
     pl.penumbra = 0.7;
     pl.distance = d + 2.5;
     pl.intensity = 1.6;
+    pl.castShadow = this.settings.shadows;
     pl.color.set(0xf2f4ff);
+    this.viewport.invalidateShadows();
   }
 
   // ---------------------------------------------------------------------------
   // Analyse
   // ---------------------------------------------------------------------------
   analyzeSoon(ms = 60) {
-    const now = performance.now();
-    if (now - this.lastAnalysis > ms * 2) { this.analyzeNow(); return; }
     clearTimeout(this.analysisTimer);
     this.analysisTimer = window.setTimeout(() => this.analyzeNow(), ms);
   }
 
   analyzeNow() {
     clearTimeout(this.analysisTimer);
-    this.lastAnalysis = performance.now();
     this.report = analyzePlan(this.plan, this.room, { userHeight: this.settings.userHeight, rightHanded: this.settings.rightHanded });
     this.overlays.update(this.report, this.settings, this.room, this.plan, new Map());
     this.updateDimensions();
     this.updateProjectorLight();
     this.emit('analysis', this.report);
-    this.needsRender = true;
+    this.requestRender();
   }
 
   // ---------------------------------------------------------------------------
@@ -868,7 +1029,7 @@ export class Planner extends Emitter<PlannerEvents> {
       lines.push({ a: [o[0], h, o[1]], b: [p[0], h, p[1]], label: `${(best * 100).toFixed(1).replace('.', ',')} cm` });
     }
     this.overlays.setDimensions(lines);
-    this.needsRender = true;
+    this.requestRender();
   }
 
   // ---------------------------------------------------------------------------
@@ -881,7 +1042,7 @@ export class Planner extends Emitter<PlannerEvents> {
 
   private pickItem(e: PointerEvent | MouseEvent): { id: string; point: THREE.Vector3 } | null {
     this.raycaster.setFromCamera(this.ndc(e), this.rig.camera);
-    const hits = this.raycaster.intersectObjects(this.itemsRoot.children, true);
+    const hits = this.raycaster.intersectObjects(this.itemsRoot.children.filter((item) => item.visible), true);
     for (const h of hits) {
       let o: THREE.Object3D | null = h.object;
       if (o.userData.noPick) continue;
@@ -893,7 +1054,7 @@ export class Planner extends Emitter<PlannerEvents> {
 
   private pickSurface(e: PointerEvent | MouseEvent): THREE.Vector3 | null {
     this.raycaster.setFromCamera(this.ndc(e), this.rig.camera);
-    const targets: THREE.Object3D[] = [...this.itemsRoot.children];
+    const targets = this.itemsRoot.children.filter((item) => item.visible);
     if (this.roomView) targets.push(this.roomView.group);
     const hits = this.raycaster.intersectObjects(targets, true);
     for (const h of hits) {
@@ -915,15 +1076,15 @@ export class Planner extends Emitter<PlannerEvents> {
   private bindPointer() {
     const el = this.viewport.canvas;
     el.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || this.gizmo.dragging || (this.gizmo as unknown as { axis: string | null }).axis) return;
+      if (!e.isPrimary || e.button !== 0 || this.gizmo.dragging || this.gizmo.axis) return;
       const hit = this.tool === 'measure' ? null : this.pickItem(e);
-      this.pointerDown = { x: e.clientX, y: e.clientY, hit: hit?.id ?? null };
+      this.pointerDown = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, hit: hit?.id ?? null };
       if (this.tool === 'select' && hit && !this.rig.isFP) {
         const it = this.getItem(hit.id);
         if (it && !it.locked) {
           const fp = this.floorPoint(e, 0);
           if (fp) {
-            this.drag = { id: it.id, offset: [it.x - fp[0], it.z - fp[1]], plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), moved: false };
+            this.drag = { id: it.id, offset: [it.x - fp[0], it.z - fp[1]], moved: false };
             if (this.rig.orbit) this.rig.orbit.enabled = false;
           }
         }
@@ -931,39 +1092,21 @@ export class Planner extends Emitter<PlannerEvents> {
       }
     });
     window.addEventListener('pointermove', (e) => {
-      if (e.target === el || this.drag) {
-        const fp = this.floorPoint(e, 0);
-        this.emit('cursor', fp);
-      }
-      if (this.tool === 'measure' && this.measurePending && e.target === el) {
-        let p = this.pickSurface(e);
-        if (p) this.drawMeasure(this.constrain(p, e.shiftKey));
-      }
-      if (!this.drag) return;
-      const it = this.getItem(this.drag.id);
-      const fp = this.floorPoint(e, 0);
-      if (!it || !fp) return;
-      if (!this.drag.moved && this.pointerDown && Math.hypot(e.clientX - this.pointerDown.x, e.clientY - this.pointerDown.y) < 3) return;
-      this.drag.moved = true;
-      this.beginEdit(); // Schnappschuss VOR der ersten Änderung
-      const s = this.snapPosition(it, [fp[0] + this.drag.offset[0], fp[1] + this.drag.offset[1]], it.rot, e.altKey);
-      it.x = s.pos[0];
-      it.z = s.pos[1];
-      it.rot = s.rot;
-      this.afterPlanChange(true);
-      this.viewport.canvas.style.cursor = 'grabbing';
+      if (!e.isPrimary || (e.target !== el && !this.drag)) return;
+      this.pointerMove = e;
+      this.scheduleFrame();
     });
-    window.addEventListener('pointerup', (e) => {
+    const release = (e: PointerEvent) => {
       const pd = this.pointerDown;
+      if (!pd || pd.pointerId !== e.pointerId) return;
+      this.flushPointerMove();
       this.pointerDown = null;
       if (this.drag) {
         const moved = this.drag.moved;
-        this.drag = null;
-        if (this.rig.orbit) this.rig.orbit.enabled = true;
-        this.viewport.canvas.style.cursor = this.tool === 'measure' ? 'crosshair' : '';
-        if (moved) { this.endEdit(); return; }
+        this.finishInteraction();
+        if (moved) return;
       }
-      if (!pd || e.target !== el) return;
+      if (e.type === 'pointercancel' || e.target !== el) return;
       const click = Math.hypot(e.clientX - pd.x, e.clientY - pd.y) < 4 && !this.rig.wasLookDrag;
       if (!click) return;
       if (this.tool === 'measure') {
@@ -985,12 +1128,48 @@ export class Planner extends Emitter<PlannerEvents> {
         return;
       }
       if (!pd.hit) this.select(null);
-    });
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    window.addEventListener('blur', () => this.finishInteraction());
     el.addEventListener('dblclick', (e) => {
       const hit = this.pickItem(e);
       if (hit && !this.rig.isFP) this.focusItem(hit.id);
     });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  private flushPointerMove() {
+    const event = this.pointerMove;
+    this.pointerMove = null;
+    if (!event) return;
+    const overCanvas = event.target === this.viewport.canvas;
+    const fp = this.floorPoint(event);
+    this.emit('cursor', fp);
+    if (this.tool === 'measure' && this.measurePending && overCanvas) {
+      const p = this.pickSurface(event);
+      if (p) this.drawMeasure(this.constrain(p, event.shiftKey));
+    }
+    const drag = this.drag;
+    const down = this.pointerDown;
+    if (!drag || !down || !fp || event.pointerId !== down.pointerId) return;
+    const it = this.getItem(drag.id);
+    if (!it) return;
+    if (!drag.moved && Math.hypot(event.clientX - down.x, event.clientY - down.y) < 3) return;
+    drag.moved = true;
+    const snap = this.snapPosition(it, [fp[0] + drag.offset[0], fp[1] + drag.offset[1]], it.rot, event.altKey);
+    if (it.x !== snap.pos[0] || it.z !== snap.pos[1] || it.rot !== snap.rot) this.moveItem(it, snap.pos, snap.rot);
+    this.viewport.canvas.style.cursor = 'grabbing';
+  }
+
+  finishInteraction() {
+    this.flushPointerMove();
+    this.pointerDown = null;
+    this.drag = null;
+    if (this.gizmo.dragging) this.gizmo.pointerUp(null);
+    if (this.rig.orbit) this.rig.orbit.enabled = true;
+    this.viewport.canvas.style.cursor = this.tool === 'measure' ? 'crosshair' : '';
+    this.endEdit();
   }
 
   private constrain(p: THREE.Vector3, axisLock: boolean): V3 {
@@ -1004,7 +1183,7 @@ export class Planner extends Emitter<PlannerEvents> {
 
   private drawMeasure(cursor: V3 | null) {
     this.overlays.setMeasurements(this.measurements, this.measurePending, cursor);
-    this.needsRender = true;
+    this.requestRender();
   }
 
   focusItem(id: string) {
@@ -1020,7 +1199,7 @@ export class Planner extends Emitter<PlannerEvents> {
     this.rig.orbit.target.copy(target);
     this.rig.camera.position.copy(target).add(off);
     this.rig.orbit.update();
-    this.needsRender = true;
+    this.requestRender();
   }
 
   private bindKeys() {
@@ -1072,6 +1251,7 @@ export class Planner extends Emitter<PlannerEvents> {
   }
 
   loadPreset(id: string) {
+    if (this.isCustomProject) return;
     const p = getPreset(id);
     if (p) this.loadPlan(p.build(), `Variante ${p.letter} geladen`);
   }
@@ -1081,7 +1261,6 @@ export class Planner extends Emitter<PlannerEvents> {
     this.variants = [...this.variants, v];
     this.plan.name = name;
     this.plan.origin = v.id;
-    storage.saveVariants(this.variants);
     this.persist();
     this.emit('variants', this.variants);
     this.emit('plan', this.plan);
@@ -1090,7 +1269,7 @@ export class Planner extends Emitter<PlannerEvents> {
 
   overwriteVariant(id: string) {
     this.variants = this.variants.map((v) => (v.id === id ? { ...v, savedAt: new Date().toISOString(), plan: JSON.parse(JSON.stringify(this.plan)) } : v));
-    storage.saveVariants(this.variants);
+    this.persist();
     this.emit('variants', this.variants);
     this.emit('toast', { text: 'Variante aktualisiert', kind: 'ok' });
   }
@@ -1102,31 +1281,38 @@ export class Planner extends Emitter<PlannerEvents> {
 
   deleteVariant(id: string) {
     this.variants = this.variants.filter((v) => v.id !== id);
-    storage.saveVariants(this.variants);
+    this.persist();
     this.emit('variants', this.variants);
   }
 
   exportJSON() {
-    const data: ExportFile = { format: EXPORT_FORMAT, version: 1, exportedAt: new Date().toISOString(), room: this.roomConfig, plan: this.plan, variants: this.variants };
-    download(`wg-zimmer-${slug(this.plan.name)}.json`, JSON.stringify(data, null, 2));
+    const data: ExportFile = {
+      format: EXPORT_FORMAT, version: 1, exportedAt: new Date().toISOString(), projectName: this.activeProject.name,
+      room: this.roomConfig, plan: this.plan, variants: this.variants, settings: this.settings,
+    };
+    download(`raumplaner-${slug(this.activeProject.name)}.json`, JSON.stringify(data, null, 2));
   }
 
   importJSON(text: string) {
     try {
       const data = JSON.parse(text);
-      if (data.format === EXPORT_FORMAT) {
+      if (data?.format === EXPORT_FORMAT && data.version === 1) {
         const f = data as ExportFile;
-        this.mutate(() => {
-          if (f.room) { this.roomConfig = mergeRoom(f.room); this.room = resolveRoom(this.roomConfig); this.buildRoomView(); this.emit('room', this.room); }
-          this.plan = normalizePlan(f.plan);
-        });
-        if (f.variants?.length) {
-          const ids = new Set(this.variants.map((v) => v.id));
-          this.variants = [...this.variants, ...f.variants.filter((v) => !ids.has(v.id))];
-          storage.saveVariants(this.variants);
-          this.emit('variants', this.variants);
+        if (!Array.isArray(f.plan?.items)) throw new Error('Der Möbelliste fehlen Daten.');
+        const room = f.room ? mergeRoom(f.room) : cloneRoomConfig(this.roomConfig);
+        const name = (typeof f.projectName === 'string' && f.projectName.trim()) || f.plan.name || room.name || 'Importiertes Projekt';
+        const setup = getProjectSetup(name.slice(0, 80), room);
+        if (setup) {
+          const issues = validateProjectSetup(setup);
+          if (issues.length) throw new Error(issues[0]);
         }
-      } else if (Array.isArray(data.items)) {
+        const defaults = newProjectSettings();
+        const settings = { ...defaults, ...f.settings, lightGroups: { ...defaults.lightGroups, ...f.settings?.lightGroups } };
+        this.addProject({
+          id: uid('project'), name: name.slice(0, 80), room, plan: normalizePlan(f.plan), settings,
+          variants: (f.variants ?? []).map((v) => ({ ...v, plan: normalizePlan(v.plan) })),
+        });
+      } else if (Array.isArray(data?.items)) {
         this.loadPlan(data as PlanState);
       } else throw new Error('Unbekanntes Format');
       this.select(null);
@@ -1138,27 +1324,38 @@ export class Planner extends Emitter<PlannerEvents> {
 
   screenshot() {
     const sel = this.selectionBox.visible;
+    const helper = this.gizmo.getHelper();
+    const gizmoVisible = helper.visible;
     this.selectionBox.visible = false;
-    this.gizmo.getHelper().visible = false;
-    const url = this.viewport.screenshot(this.rig.camera);
-    this.selectionBox.visible = sel;
-    this.gizmo.getHelper().visible = true;
-    downloadDataURL(`wg-zimmer-${slug(this.plan.name)}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.png`, url);
-    this.emit('toast', { text: 'Screenshot gespeichert', kind: 'ok' });
+    helper.visible = false;
+    try {
+      const url = this.viewport.screenshot(this.rig.camera);
+      downloadDataURL(`raumplaner-${slug(this.activeProject.name)}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.png`, url);
+      this.emit('toast', { text: 'Screenshot gespeichert', kind: 'ok' });
+    } finally {
+      this.selectionBox.visible = sel;
+      helper.visible = gizmoVisible;
+      this.requestRender();
+    }
   }
 
   // ---------------------------------------------------------------------------
   // Render-Schleife
   // ---------------------------------------------------------------------------
   private resize() {
-    const w = this.container.clientWidth, h = this.container.clientHeight;
+    const w = Math.max(1, this.container.clientWidth), h = Math.max(1, this.container.clientHeight);
     this.viewport.resize();
     this.rig.resize(w, h);
-    this.needsRender = true;
+    this.requestRender();
   }
 
   requestRender() {
     this.needsRender = true;
+    this.scheduleFrame();
+  }
+
+  private scheduleFrame() {
+    if (!this.frame && !this.presentation.active) this.frame = requestAnimationFrame(this.loop);
   }
 
   // --- Präsentation / Showcase-Renderings ---
@@ -1175,10 +1372,6 @@ export class Planner extends Emitter<PlannerEvents> {
   /** Fenster/Türen sofort auf Zielstellung bringen (ohne Animation) */
   snapOpenings() {
     this.applyOpenings(true);
-    for (const lv of this.roomView?.leaves ?? []) {
-      const e = lv.amount < 0.5 ? 2 * lv.amount * lv.amount : 1 - Math.pow(-2 * lv.amount + 2, 2) / 2;
-      lv.pivot.rotation.y = lv.closedRot + lv.leaf.sign * lv.leaf.openAngle * e;
-    }
   }
   refreshLights() { this.animateLights(true); }
   /** Möbel nach Parameteränderung (ohne Historie) neu aufbauen */
@@ -1186,59 +1379,84 @@ export class Planner extends Emitter<PlannerEvents> {
   endPresentation() {
     this.presentation = { active: false, exterior: null, lightTime: null };
     for (const h of this.showcaseInternals().helpers) h.visible = true;
-    this.selectionBox.visible = false;
+    this.updateSelectionBox();
     this.attachGizmo();
+    this.viewport.updateLighting(this.settings, this.room, true);
     this.applySettings();
-    this.needsRender = true;
+    this.requestRender();
   }
 
   // --- Zeitraffer (Tageslauf) ---
   private timelapse = false;
   private timelapseEmit = 0;
+  private timelapseStepAt: number | null = null;
   get timelapsePlaying() { return this.timelapse; }
   setTimelapse(on: boolean) {
     this.timelapse = on;
-    if (!on) storage.saveSettings(this.settings);
+    this.timelapseStepAt = null;
+    if (!on) this.persist();
     this.emit('time', this.settings.hour);
-    this.needsRender = true;
+    this.requestRender();
   }
 
-  private loop = () => {
-    requestAnimationFrame(this.loop);
-    if (this.presentation.active) { this.clock.getDelta(); return; }
-    const rawDt = this.clock.getDelta();
-    const dt = Math.min(0.05, rawDt);
-    let changed = this.rig.update(dt);
-    if (this.roomView) {
-      for (const lv of this.roomView.leaves) {
-        if (Math.abs(lv.amount - lv.target) > 1e-3) {
-          lv.amount += Math.sign(lv.target - lv.amount) * Math.min(Math.abs(lv.target - lv.amount), dt * 0.9);
-          const e = lv.amount < 0.5 ? 2 * lv.amount * lv.amount : 1 - Math.pow(-2 * lv.amount + 2, 2) / 2;
-          lv.pivot.rotation.y = lv.closedRot + lv.leaf.sign * lv.leaf.openAngle * e;
-          changed = true;
-        }
+  private loop = (now: number) => {
+    if (this.presentation.active) {
+      this.frame = 0;
+      this.frameTime = null;
+      return;
+    }
+    const dt = this.frameTime === null ? 1 / 60 : Math.min(0.05, (now - this.frameTime) / 1000);
+    this.frameTime = now;
+    this.flushPointerMove();
+    const cameraMoving = this.rig.update(dt);
+    let openingsMoving = false;
+    for (const lv of this.roomView?.leaves ?? []) {
+      const delta = lv.target - lv.amount;
+      if (Math.abs(delta) > 1e-3) {
+        lv.amount += Math.sign(delta) * Math.min(Math.abs(delta), dt * 0.9);
+        placeLeaf(lv);
+        openingsMoving = true;
       }
     }
-    if (this.animatedLights) { this.animateLights(); changed = true; }
-    if (this.timelapse) {
+    if (openingsMoving) this.viewport.invalidateShadows();
+    const lightsAnimating = this.animatedLights.length > 0;
+    const updateLights = lightsAnimating && now - this.lastLightFrame >= 1000 / 30;
+    if (updateLights) {
+      this.lastLightFrame = now;
+      this.animateLights();
+    }
+    const advanceTime = this.timelapse && (this.timelapseStepAt === null || now - this.timelapseStepAt >= 1000 / 30);
+    if (advanceTime) {
+      const elapsed = this.timelapseStepAt === null ? dt : Math.min(0.5, (now - this.timelapseStepAt) / 1000);
+      this.timelapseStepAt = now;
       const s = this.settings;
-      let hour = s.hour + (Math.min(0.5, rawDt) * 24) / Math.max(5, s.timelapseSeconds || 60);
+      let hour = s.hour + (elapsed * 24) / Math.max(5, s.timelapseSeconds || 60);
       if (hour >= 24) {
         if (s.timelapseLoop) hour -= 24;
-        else { hour = 23.99; this.timelapse = false; storage.saveSettings(this.settings); }
+        else { hour = 23.99; this.timelapse = false; }
       }
       this.settings = { ...s, hour };
       this.viewport.updateLighting(this.settings, this.room);
-      const now = performance.now();
+      if (!this.timelapse) this.persist();
       if (now - this.timelapseEmit > 120 || !this.timelapse) { this.timelapseEmit = now; this.emit('time', hour); }
-      changed = true;
     }
-    if (changed) this.needsRender = true;
-    if (!this.needsRender) return;
-    this.needsRender = false;
-    this.applyVisibility();
-    this.updateSelectionBox();
-    this.viewport.render(this.rig.camera);
+    const settleIn = this.cameraChangedAt + 100 - now;
+    const interactive = cameraMoving || settleIn > 0 || this.transformActive || openingsMoving || lightsAnimating || this.timelapse;
+    if (this.needsRender || cameraMoving || openingsMoving || updateLights || advanceTime || (this.qualityPending && !interactive)) {
+      this.needsRender = false;
+      this.qualityPending = interactive;
+      this.applyVisibility();
+      this.viewport.render(this.rig.camera, interactive);
+    }
+    this.frame = 0;
+    if (cameraMoving || openingsMoving || lightsAnimating || this.timelapse || this.pointerMove) this.scheduleFrame();
+    else {
+      this.frameTime = null;
+      if (settleIn > 0 && this.qualityPending && !this.transformActive) {
+        clearTimeout(this.qualityTimer);
+        this.qualityTimer = window.setTimeout(() => this.scheduleFrame(), settleIn);
+      }
+    }
   };
 }
 
@@ -1252,11 +1470,12 @@ export function lightCategory(type: string): 'fairy' | 'led' | 'tunnel' | 'chand
   return 'lamps';
 }
 
-function disposeTree(o: THREE.Object3D) {
-  o.traverse((c) => {
-    const m = c as THREE.Mesh;
-    m.geometry?.dispose();
-  });
+const overlaySettings = ['showCollisions', 'showSwingZones', 'showHeatmap', 'showPaths', 'showBeam', 'showSightlines', 'cinema'] as const;
+
+function placeLeaf(lv: LeafView) {
+  const amount = lv.amount;
+  const eased = amount < 0.5 ? 2 * amount * amount : 1 - Math.pow(-2 * amount + 2, 2) / 2;
+  lv.pivot.rotation.y = lv.closedRot + lv.leaf.sign * lv.leaf.openAngle * eased;
 }
 
 function normRot(r: number) {

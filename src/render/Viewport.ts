@@ -18,6 +18,11 @@ const smooth = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
+function disposeComposer(composer: EffectComposer) {
+  for (const pass of composer.passes) pass.dispose();
+  composer.dispose();
+}
+
 export interface SunInfo {
   azimuth: number; altitude: number; tz: number;
   rise: number | null; set: number | null; noon: number | null; dawn: number | null; dusk: number | null;
@@ -42,7 +47,11 @@ export class Viewport {
   private renderPass: RenderPass | null = null;
   private composerCam: THREE.Camera | null = null;
   private aoEnabled = true;
-  private envTexture: THREE.Texture;
+  private readonly environment: THREE.WebGLRenderTarget;
+  private shadowsDirty = true;
+  private lastShadowFrame = -Infinity;
+  private lightingRoom: ResolvedRoom | null = null;
+  private lightingKey = '';
   daylight = 1;
   sunInfo: SunInfo = { azimuth: 0, altitude: 0, tz: 1, rise: null, set: null, noon: null, dawn: null, dusk: null, direct: 0, inside: 0, facing: 0, perWindow: [], skyView: 1, phase: 'Tag' };
   private site: DaylightSite | null = null;
@@ -50,8 +59,9 @@ export class Viewport {
 
   constructor(private container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1;
@@ -66,13 +76,16 @@ export class Viewport {
 
     RectAreaLightUniformsLib.init();
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environment = this.envTexture;
+    const environment = new RoomEnvironment();
+    this.environment = pmrem.fromScene(environment, 0.04, 0.1, 100, { size: 128 });
+    environment.dispose();
+    pmrem.dispose();
+    this.scene.environment = this.environment.texture;
     this.scene.environmentIntensity = 0.35;
     this.scene.background = new THREE.Color(0xdfe6ec);
 
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(4096, 4096);
+    this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.025;
     this.sun.shadow.radius = 3;
@@ -80,9 +93,9 @@ export class Viewport {
     sc.left = -6; sc.right = 6; sc.top = 6; sc.bottom = -6; sc.near = 0.5; sc.far = 40;
     this.scene.add(this.sun, this.sun.target, this.hemi, this.ceilingLight, this.projectorLight, this.projectorLight.target);
     this.ceilingLight.castShadow = true;
-    this.ceilingLight.shadow.mapSize.set(1024, 1024);
+    this.ceilingLight.shadow.mapSize.set(512, 512);
     this.ceilingLight.shadow.bias = -0.002;
-    this.projectorLight.castShadow = true;
+    this.projectorLight.castShadow = false;
     this.projectorLight.shadow.mapSize.set(1024, 1024);
   }
 
@@ -91,11 +104,10 @@ export class Viewport {
   }
 
   resize() {
-    const w = this.container.clientWidth, h = this.container.clientHeight;
+    const w = Math.max(1, this.container.clientWidth), h = Math.max(1, this.container.clientHeight);
     this.renderer.setSize(w, h, false);
     this.labels.setSize(w, h);
     this.composer?.setSize(w, h);
-    this.gtao?.setSize(w, h);
   }
 
   setAO(on: boolean) {
@@ -113,8 +125,8 @@ export class Viewport {
       this.composerCam = camera;
       return this.composer;
     }
-    this.composer?.dispose();
-    const w = this.container.clientWidth, h = this.container.clientHeight;
+    if (this.composer) disposeComposer(this.composer);
+    const w = Math.max(1, this.container.clientWidth), h = Math.max(1, this.container.clientHeight);
     const { composer, gtao } = this.makeComposer(camera, w, h);
     this.renderPass = composer.passes[0] as RenderPass;
     this.composer = composer;
@@ -125,31 +137,31 @@ export class Viewport {
 
   /** Composer mit GTAO (Hilfsgeometrie/Glas ausgenommen), optional Schärfentiefe */
   private makeComposer(camera: THREE.Camera, w: number, h: number, o: { samples?: number; pixelRatio?: number; aoSamples?: number; dof?: { focus: number; aperture: number; maxblur: number } | null; ao?: boolean } = {}) {
-    const rt = new THREE.WebGLRenderTarget(w, h, { samples: o.samples ?? 4, type: THREE.HalfFloatType });
+    const rt = new THREE.WebGLRenderTarget(w, h, { samples: o.samples ?? 2, type: THREE.HalfFloatType });
     const composer = new EffectComposer(this.renderer, rt);
     composer.setPixelRatio(o.pixelRatio ?? this.renderer.getPixelRatio());
     composer.setSize(w, h);
     composer.addPass(new RenderPass(this.scene, camera));
-    const gtao = new GTAOPass(this.scene, camera, w, h);
-    gtao.blendIntensity = 0.9;
-    gtao.updateGtaoMaterial({ radius: 0.3, distanceExponent: 1.4, thickness: 1.2, scale: 1.1, samples: o.aoSamples ?? 16, distanceFallOff: 1, screenSpaceRadius: false });
-    gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
-    // Hilfsgeometrie (Overlays, Glas, ausgeblendete Wände) nicht in die AO einbeziehen
-    const g = gtao as unknown as { _overrideVisibility: () => void; _visibilityCache: THREE.Object3D[] };
-    const orig = g._overrideVisibility.bind(gtao);
-    const scene = this.scene;
-    g._overrideVisibility = () => {
-      orig();
-      scene.traverse((o) => {
-        if (!o.visible) return;
-        const m = (o as THREE.Mesh).material as THREE.Material | undefined;
-        if (o.userData.noAO || (m && (m.transparent || !m.colorWrite))) {
-          o.visible = false;
-          g._visibilityCache.push(o);
-        }
-      });
-    };
-    if (o.ao !== false) composer.addPass(gtao);
+    const gtao = o.ao === false ? null : new GTAOPass(this.scene, camera, w, h);
+    if (gtao) {
+      gtao.blendIntensity = 0.9;
+      gtao.updateGtaoMaterial({ radius: 0.3, distanceExponent: 1.4, thickness: 1.2, scale: 1.1, samples: o.aoSamples ?? 12, distanceFallOff: 1, screenSpaceRadius: false });
+      gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
+      // Hilfsgeometrie, Glas und ausgeblendete Wände bleiben aus der AO-Normalenkarte.
+      const g = gtao as unknown as { _overrideVisibility: () => void; _visibilityCache: THREE.Object3D[] };
+      const orig = g._overrideVisibility.bind(gtao);
+      g._overrideVisibility = () => {
+        orig();
+        this.scene.traverseVisible((object) => {
+          const m = (object as THREE.Mesh).material as THREE.Material | undefined;
+          if (object.userData.noAO || (m && !Array.isArray(m) && (m.transparent || !m.colorWrite))) {
+            object.visible = false;
+            g._visibilityCache.push(object);
+          }
+        });
+      };
+      composer.addPass(gtao);
+    }
     if (o.dof) composer.addPass(new BokehPass(this.scene, camera, o.dof));
     composer.addPass(new OutputPass());
     return { composer, gtao };
@@ -166,31 +178,46 @@ export class Viewport {
     r.setPixelRatio(1);
     r.setSize(w, h, false);
     const { composer } = this.makeComposer(camera, w, h, { samples: 8, pixelRatio: 1, aoSamples: 24, dof: o.dof ?? null, ao: o.ao ?? this.aoEnabled });
-    composer.render();
-    const url = r.domElement.toDataURL(o.type ?? 'image/png', o.quality ?? 0.92);
-    composer.dispose();
-    r.setPixelRatio(prevPR);
-    r.setSize(prev.x, prev.y, false);
-    this.composerCam = null;
-    return url;
+    try {
+      r.shadowMap.needsUpdate = true;
+      composer.render();
+      return r.domElement.toDataURL(o.type ?? 'image/png', o.quality ?? 0.92);
+    } finally {
+      disposeComposer(composer);
+      r.setPixelRatio(prevPR);
+      r.setSize(prev.x, prev.y, false);
+      this.invalidateShadows();
+    }
   }
 
   /** Schattenqualität für Präsentationsbilder (Map neu anlegen) */
   setShadowQuality(high: boolean) {
-    const size = high ? 8192 : 4096;
+    const size = Math.min(high ? 8192 : 2048, this.renderer.capabilities.maxTextureSize);
     if (this.sun.shadow.mapSize.x === size) return;
     this.sun.shadow.mapSize.set(size, size);
     this.sun.shadow.map?.dispose();
     (this.sun.shadow as unknown as { map: THREE.WebGLRenderTarget | null }).map = null;
     this.sun.shadow.radius = high ? 4 : 3;
-    const cs = high ? 2048 : 1024;
+    const cs = Math.min(high ? 2048 : 512, Math.floor(this.renderer.capabilities.maxTextureSize / 4));
     this.ceilingLight.shadow.mapSize.set(cs, cs);
     this.ceilingLight.shadow.map?.dispose();
     (this.ceilingLight.shadow as unknown as { map: THREE.WebGLRenderTarget | null }).map = null;
+    this.invalidateShadows();
   }
 
-  render(camera: THREE.Camera) {
-    const comp = this.ensureComposer(camera);
+  invalidateShadows() {
+    this.shadowsDirty = true;
+  }
+
+  render(camera: THREE.Camera, interactive = false) {
+    // Bewegungen ohne GTAO, Schatten bei Geometrie- und Lichtänderungen höchstens 20×/s.
+    const now = performance.now();
+    if (this.shadowsDirty && (!interactive || now - this.lastShadowFrame >= 50)) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowsDirty = false;
+      this.lastShadowFrame = now;
+    }
+    const comp = interactive ? null : this.ensureComposer(camera);
     if (comp) comp.render();
     else this.renderer.render(this.scene, camera);
     this.labels.render(this.scene, camera);
@@ -211,6 +238,8 @@ export class Viewport {
       return l;
     });
     this.site = buildDaylightSite(room);
+    this.lightingRoom = null;
+    this.invalidateShadows();
     this.nightMats = (room.exterior?.userData.nightMats as THREE.MeshStandardMaterial[] | undefined) ?? [];
   }
 
@@ -225,7 +254,12 @@ export class Viewport {
     return new THREE.Color(S[S.length - 1][1]);
   }
 
-  updateLighting(s: Settings, room: ResolvedRoom) {
+  updateLighting(s: Settings, room: ResolvedRoom, force = false) {
+    const key = [s.dayOfYear, s.hour, s.year, s.cinema, s.shadows, s.artificialLight, s.lightScene, s.lightGroups?.lamps, s.exposure].join('|');
+    if (!force && this.lightingRoom === room && this.lightingKey === key) return;
+    this.lightingRoom = room;
+    this.lightingKey = key;
+    this.invalidateShadows();
     const o = room.config.orientation;
     const sp = sunPositionAt(s.dayOfYear, s.hour, o.latitude, o.longitude ?? 13.5251, s.year ?? 2026);
     const { azimuth, altitude } = sp;
@@ -250,9 +284,16 @@ export class Viewport {
     // Direkte Sonne: nur der Anteil, der die Fenster wirklich erreicht (Gebäude gegenüber, Nachbarhäuser, eigene Fassade)
     const b = room.bounds;
     const center = new THREE.Vector3((b.minX + b.maxX) / 2, 1, (b.minZ + b.maxZ) / 2);
+    const span = Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ, room.height);
+    const shadowExtent = Math.max(6, span / 2 + 0.5);
+    const shadowCamera = this.sun.shadow.camera;
+    shadowCamera.left = shadowCamera.bottom = -shadowExtent;
+    shadowCamera.right = shadowCamera.top = shadowExtent;
+    shadowCamera.far = Math.max(40, span * 2);
+    shadowCamera.updateProjectionMatrix();
     const lightDir = trueDir.clone();
     if (lightDir.y < 0.01) { lightDir.y = 0.01; lightDir.normalize(); }
-    this.sun.position.copy(center).addScaledVector(lightDir, 14);
+    this.sun.position.copy(center).addScaledVector(lightDir, Math.max(14, span));
     this.sun.target.position.copy(center);
     const warm = smooth(0, 28, altitude);
     this.sun.color.copy(new THREE.Color(0xff6f35).lerp(new THREE.Color(0xffb46e), smooth(-0.5, 6, altitude)).lerp(new THREE.Color(0xfff2e2), warm));
@@ -280,13 +321,14 @@ export class Viewport {
     this.ceilingLight.position.set(center.x, room.height - 0.45, center.z);
     const ceilF = { standard: 1, cozy: 0, cinema: 0, party: 0, work: 1, night: 0 }[s.lightScene ?? 'standard'] ?? 1;
     this.ceilingLight.intensity = art && (s.lightGroups?.lamps ?? true) ? 18 * ceilF : 0;
-    this.ceilingLight.castShadow = art && s.shadows;
+    this.ceilingLight.castShadow = this.ceilingLight.intensity > 0 && s.shadows;
     this.renderer.toneMappingExposure = s.exposure * (s.cinema ? 1.35 : 1);
     this.renderer.shadowMap.enabled = s.shadows;
   }
 
   dispose() {
-    this.composer?.dispose();
+    if (this.composer) disposeComposer(this.composer);
+    this.environment.dispose();
     this.renderer.dispose();
   }
 }

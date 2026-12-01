@@ -13,8 +13,22 @@ export interface ChainPart { kind: ChainKind; length: number }
 
 export type ReconcileStrategy = 'scaleWalls' | 'scaleAll' | 'absorbLeft' | 'absorbRight';
 
+export interface ProjectOpening {
+  kind: 'door' | 'window';
+  wall: number;
+  offset: number;
+  width: number;
+  height: number;
+  sill: number;
+  hinge?: 'start' | 'end';
+}
+
 export interface RoomConfig {
   name: string;
+  /** Exporte ohne Kennung verwenden das ursprüngliche WG-Aufmaß. */
+  layout?: 'custom';
+  shape?: 'rectangle' | 'lShape';
+  projectOpenings?: ProjectOpening[];
   /** Innenkontur, Ursprung oben links an der Balkonseite, x nach rechts, y nach unten (cm) */
   polygon: V2[];
   wallLabels: string[];
@@ -240,6 +254,7 @@ export interface Opening {
   center: V2;
   leaves: Leaf[];
   transom: number;
+  singleWindow?: boolean;
 }
 
 export interface Discrepancy {
@@ -320,7 +335,16 @@ export function resolveRoom(config: RoomConfig): ResolvedRoom {
   const seg = segments[ww.segment];
   const chainResolved: ResolvedRoom['chainResolved'] = [];
   const openings: Opening[] = [];
-  if (seg) {
+  if (config.layout === 'custom') {
+    (config.projectOpenings ?? []).forEach((opening, index) => {
+      const wall = segments[opening.wall];
+      if (!wall) {
+        errors.push(`Wand für Öffnung ${index + 1} fehlt.`);
+        return;
+      }
+      openings.push(buildProjectOpening(opening, index, wall));
+    });
+  } else if (seg) {
     const L = seg.length / M;
     const S = ww.chain.reduce((s, p) => s + p.length, 0);
     const W = ww.chain.filter((p) => p.kind === 'wall').reduce((s, p) => s + p.length, 0);
@@ -367,12 +391,12 @@ export function resolveRoom(config: RoomConfig): ResolvedRoom {
   // --- Eingangstür ---
   const ed = config.entryDoor;
   const dseg = segments[ed.segment];
-  if (dseg) {
+  if (config.layout !== 'custom' && dseg) {
     const w = ed.width * M;
     if (w > dseg.length) errors.push('Die Eingangstür ist breiter als die Schräge.');
     const start = ed.offset === null ? (dseg.length - w) / 2 : ed.offset * M;
     openings.push(buildEntryDoor(config, dseg, start, start + w));
-  } else errors.push('Segment der Eingangstür existiert nicht.');
+  } else if (config.layout !== 'custom') errors.push('Segment der Eingangstür existiert nicht.');
 
   return {
     config,
@@ -397,6 +421,32 @@ function rotSign(closedDir: V2, target: V2): number {
   // three.js-Rotation um +90°: (x, z) -> (z, -x)
   const r: V2 = [closedDir[1], -closedDir[0]];
   return dot(r, target) > 0 ? 1 : -1;
+}
+
+function buildProjectOpening(o: ProjectOpening, index: number, seg: Segment): Opening {
+  const start = o.offset * M;
+  const end = (o.offset + o.width) * M;
+  const window = o.kind === 'window';
+  const sill = window ? o.sill * M : 0;
+  const top = sill + o.height * M;
+  const id = window ? 'window' : 'entryDoor';
+  const label = `${window ? 'Fenster' : 'Tür'} ${index + 1}`;
+  const inset = window ? 0.045 : 0;
+  const atEnd = o.hinge === 'end';
+  const closedDir = atEnd ? mul(seg.dir, -1) : seg.dir;
+  return {
+    id, label, segment: seg.index, start, end, sill, top, transom: 0,
+    center: pointOn(seg, (start + end) / 2),
+    singleWindow: window,
+    leaves: [{
+      id: `project-opening-${index}`, label: window ? `Fensterflügel ${index + 1}` : label,
+      openingId: id, layer: 'inner', part: 'main',
+      hinge: pointOn(seg, atEnd ? end - inset : start + inset, window ? -0.03 : 0),
+      closedDir, sign: rotSign(closedDir, seg.normal), width: end - start - 2 * inset,
+      yMin: sill + inset, yMax: top - inset, openAngle: Math.PI / 2,
+      thicknessSide: -1, checkCollision: true,
+    }],
+  };
 }
 
 function makeLeaves(

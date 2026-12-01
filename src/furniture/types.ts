@@ -82,7 +82,7 @@ export interface BuildContext {
 export interface FurnitureDef {
   type: FurnitureType;
   label: string;
-  category: 'Bestand' | 'Wohnen' | 'Stauraum' | 'Heimkino' | 'Deko' | 'Baustelle';
+  category: 'Bestand' | 'Wohnen' | 'Stauraum' | 'Heimkino' | 'Deko' | 'Baustelle' | 'Schlafen' | 'Arbeiten' | 'Essen' | 'Küche';
   description: string;
   defaultName: string;
   params: ParamDef[];

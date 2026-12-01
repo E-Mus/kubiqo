@@ -11,6 +11,12 @@ export type ParamValue = number | string | boolean;
 export type Params = Record<string, ParamValue>;
 
 export type FurnitureType =
+  | 'bed'
+  | 'table'
+  | 'writingDesk'
+  | 'diningChair'
+  | 'cabinet'
+  | 'kitchenUnit'
   | 'loftBed'
   | 'clothesRack'
   | 'pipeRail'

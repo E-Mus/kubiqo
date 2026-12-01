@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "check": "tsc --noEmit",
-    "validate": "tsx scripts/validate-layouts.ts",
+    "validate": "node --import tsx scripts/validate-layouts.ts",
+    "validate:projects": "node --import tsx scripts/validate-projects.ts",
     "plate": "tsx scripts/plate-calc.ts"
   },
   "dependencies": {
