@@ -215,9 +215,9 @@ export class BootGame {
     const W = this.canvas.width, H = this.canvas.height;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = '#18181b';
+    ctx.fillStyle = '#1d1915';
     ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = '#212125';
+    ctx.strokeStyle = '#28221c';
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let x = 1; x < COLS; x++) { ctx.moveTo(Math.round(x * s) + 0.5, 0); ctx.lineTo(Math.round(x * s) + 0.5, H); }
@@ -254,21 +254,21 @@ export class BootGame {
 
     {
       ctx.font = `${11 * this.dpr}px Inter, -apple-system, system-ui, sans-serif`;
-      ctx.fillStyle = '#9b9ba3';
+      ctx.fillStyle = '#b3a593';
       ctx.textBaseline = 'top';
       const lines = this.game.lines;
       ctx.fillText(`${lines} ${lines === 1 ? 'Reihe' : 'Reihen'}`, 6 * this.dpr, 5 * this.dpr);
     }
     if (this.mode === 'over') {
-      ctx.fillStyle = 'rgba(18, 18, 20, .72)';
+      ctx.fillStyle = 'rgba(21, 18, 15, .72)';
       ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = '#ececf0';
+      ctx.fillStyle = '#f1e9de';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.font = `600 ${14 * this.dpr}px Inter, -apple-system, system-ui, sans-serif`;
       ctx.fillText('Zimmer voll', W / 2, H / 2 - 10 * this.dpr);
       ctx.font = `${12 * this.dpr}px Inter, -apple-system, system-ui, sans-serif`;
-      ctx.fillStyle = '#9b9ba3';
+      ctx.fillStyle = '#b3a593';
       ctx.fillText(`${this.game.lines} ${this.game.lines === 1 ? 'Reihe' : 'Reihen'} geschafft`, W / 2, H / 2 + 10 * this.dpr);
       ctx.textAlign = 'start';
     }

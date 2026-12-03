@@ -1,5 +1,8 @@
 import './styles.css';
 import { Loader } from './ui/Loader';
+import { initTheme } from './ui/theme';
+
+initTheme();
 
 const boot = new Loader();
 

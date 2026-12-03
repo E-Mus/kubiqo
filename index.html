@@ -8,31 +8,31 @@
     <link rel="icon" href="data:image/svg+xml,%3Csvg viewBox='0 0 32 32' xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='32' height='32' rx='7' fill='%231d1d1f'/%3E%3Crect x='8' y='5' width='4.5' height='22' rx='0.6' fill='%23d4a373'/%3E%3Cpolygon points='12.5%2C17 21.5%2C10.5 23.5%2C13 12.5%2C20.5' fill='%23d4a373'/%3E%3Cg stroke='%23e8c79a' stroke-linecap='round' stroke-width='1.5'%3E%3Cline x1='13' y1='20' x2='19' y2='27'/%3E%3Cline x1='15.5' y1='18.5' x2='23' y2='26.5'/%3E%3Cline x1='15' y1='22.3' x2='17.7' y2='20.8'/%3E%3Cline x1='17' y1='24.6' x2='20' y2='23.2'/%3E%3C/g%3E%3C/svg%3E" />
     <style>
       /* Ladebildschirm: steht im HTML, damit er schon während des Ladens der Skripte sichtbar ist */
-      html, body { margin: 0; height: 100%; background: #121214; }
-      .boot { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; background: #121214; color: #ececf0;
+      html, body { margin: 0; height: 100%; background: #15120f; }
+      .boot { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; background: #15120f; color: #f1e9de;
         font: 14px/1.4 Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif; transition: opacity .35s ease, visibility .35s; }
       .boot.done { opacity: 0; visibility: hidden; }
-      .boot.overlay { background: rgba(18, 18, 20, .82); backdrop-filter: blur(3px); }
+      .boot.overlay { background: rgba(21, 18, 15, .82); backdrop-filter: blur(3px); }
       .boot__card { display: grid; justify-items: center; gap: 12px; width: min(280px, 86vw); text-align: center; }
       /* Das Logo ist zugleich der Knopf für das Möbel-Tetris (src/ui/boot) */
       .boot__logo { display: block; padding: 4px; border: 0; border-radius: 10px; background: none; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
       .boot__logo:focus-visible { outline: 2px solid #e8c79a; outline-offset: 2px; }
-      .boot__mark { display: block; width: 220px; height: auto; color: #ececf0; animation: boot-pulse 1.6s ease-in-out infinite; transition: width .25s ease; }
+      .boot__mark { display: block; width: 220px; height: auto; color: #f1e9de; animation: boot-pulse 1.6s ease-in-out infinite; transition: width .25s ease; }
       .boot__logo:hover .boot__mark { filter: brightness(1.12); }
       .boot.gaming .boot__mark { width: 150px; animation: none; }
-      .boot__game { width: 180px; height: 234px; border-radius: 6px; background: #18181b; box-shadow: 0 0 0 1px #2d2d33; display: none; touch-action: none; -webkit-user-select: none; user-select: none; }
+      .boot__game { width: 180px; height: 234px; border-radius: 6px; background: #1d1915; box-shadow: 0 0 0 1px #342d26; display: none; touch-action: none; -webkit-user-select: none; user-select: none; }
       .boot.gaming .boot__game { display: block; }
       .boot__game:focus-visible { outline: 2px solid #e8c79a; outline-offset: 3px; }
-      .boot__hint { min-height: 1.3em; color: #6e6e76; font-size: 12px; }
-      .boot__go { display: none; padding: 8px 18px; border: 0; border-radius: 7px; background: #e8c79a; color: #1d1d1f; font: inherit; font-weight: 600; cursor: pointer; }
+      .boot__hint { min-height: 1.3em; color: #7d7062; font-size: 12px; }
+      .boot__go { display: none; padding: 8px 18px; border: 0; border-radius: 7px; background: #e8c79a; color: #1d1712; font: inherit; font-weight: 600; cursor: pointer; }
       .boot__go:hover { background: #f3dfbd; }
-      .boot__go:focus-visible { outline: 2px solid #ececf0; outline-offset: 2px; }
+      .boot__go:focus-visible { outline: 2px solid #f1e9de; outline-offset: 2px; }
       .boot.ready .boot__go { display: inline-block; }
       .boot.ready .boot__bar { display: none; }
       @media (max-height: 520px) { .boot__mark { display: none; } }
-      .boot__bar { width: 100%; height: 4px; border-radius: 4px; background: #2a2a30; overflow: hidden; }
+      .boot__bar { width: 100%; height: 4px; border-radius: 4px; background: #2e2822; overflow: hidden; }
       .boot__bar i { display: block; height: 100%; width: 8%; border-radius: inherit; background: #e8c79a; transition: width .3s ease; }
-      .boot__text { min-height: 1.4em; color: #9b9ba3; font-size: 13px; }
+      .boot__text { min-height: 1.4em; color: #b3a593; font-size: 13px; }
       @keyframes boot-pulse { 50% { transform: translateY(-3px); opacity: .75; } }
       @media (prefers-reduced-motion: reduce) { .boot__mark { animation: none; } .boot, .boot__bar i, .boot__mark { transition: none; } }
     </style>

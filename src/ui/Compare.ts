@@ -16,7 +16,7 @@ const TYPE_COLOR: Record<string, string> = {
   beerCrate: '#c0221c', scaffoldShelf: '#a99a85', barrel: '#1d4f9c', roadSign: '#d71920', workLight: '#f0b400', streetBarrier: '#d71920', warningLight: '#ffb000', platform: '#d9b48c', ledStrip: '#b04dff',
 };
 
-/** Kleine Draufsicht als SVG */
+/** Kleine Draufsicht als SVG; Raum- und Linienfarben kommen aus den Theme-Tokens (styles.css) */
 export function planThumb(plan: PlanState, room: ResolvedRoom, w = 180) {
   const b = room.bounds;
   const pad = 0.08;
@@ -26,15 +26,15 @@ export function planThumb(plan: PlanState, room: ResolvedRoom, w = 180) {
   const Z = (z: number) => ((z - b.minZ + pad) / sz) * hgt;
   const poly = room.polygon.map((p) => `${X(p[0]).toFixed(1)},${Z(p[1]).toFixed(1)}`).join(' ');
   const ctx = buildCtx(room, 1.8);
-  const parts: string[] = [`<polygon points="${poly}" fill="#2a2a2d" stroke="#d0cbc2" stroke-width="2.2"/>`];
+  const parts: string[] = [`<polygon points="${poly}" style="fill:var(--plan-floor);stroke:var(--plan-wall)" stroke-width="2.2"/>`];
   for (const op of room.openings) {
     const s = room.segments[op.segment];
     const a = [s.a[0] + s.dir[0] * op.start, s.a[1] + s.dir[1] * op.start], e = [s.a[0] + s.dir[0] * op.end, s.a[1] + s.dir[1] * op.end];
-    parts.push(`<line x1="${X(a[0])}" y1="${Z(a[1])}" x2="${X(e[0])}" y2="${Z(e[1])}" stroke="${op.id === 'entryDoor' ? '#8e8e93' : '#64d2ff'}" stroke-width="3.2"/>`);
+    parts.push(`<line x1="${X(a[0])}" y1="${Z(a[1])}" x2="${X(e[0])}" y2="${Z(e[1])}" style="stroke:var(${op.id === 'entryDoor' ? '--plan-door' : '--plan-window'})" stroke-width="3.2"/>`);
     for (const l of op.leaves) {
       if (!l.checkCollision) continue;
       const sw = leafSweep(l, 6).map((p) => `${X(p[0]).toFixed(1)},${Z(p[1]).toFixed(1)}`).join(' ');
-      parts.push(`<polygon points="${sw}" fill="#64d2ff" fill-opacity=".12" stroke="#64d2ff" stroke-opacity=".4" stroke-width=".6"/>`);
+      parts.push(`<polygon points="${sw}" style="fill:var(--plan-window);stroke:var(--plan-window)" fill-opacity=".12" stroke-opacity=".4" stroke-width=".6"/>`);
     }
   }
   const items = [...plan.items].sort((a, c) => (a.type === 'rug' ? -1 : c.type === 'rug' ? 1 : 0));
@@ -53,7 +53,7 @@ export function planThumb(plan: PlanState, room: ResolvedRoom, w = 180) {
       const pts = bx.corners.map((p) => `${X(p[0]).toFixed(1)},${Z(p[1]).toFixed(1)}`).join(' ');
       const col = TYPE_COLOR[it.type] ?? '#aaa';
       const op = it.type === 'loftBed' ? (bx.tag === 'Matratze' || bx.tag === 'Lattenrost' ? 0.12 : 0.85) : 0.75;
-      parts.push(`<polygon points="${pts}" fill="${col}" fill-opacity="${op}" stroke="#111" stroke-opacity=".35" stroke-width=".4"/>`);
+      parts.push(`<polygon points="${pts}" fill="${col}" fill-opacity="${op}" style="stroke:var(--plan-item-line)" stroke-opacity=".35" stroke-width=".4"/>`);
     }
   }
   return `<svg viewBox="0 0 ${w} ${hgt.toFixed(0)}" width="${w}" height="${hgt.toFixed(0)}" xmlns="http://www.w3.org/2000/svg">${parts.join('')}</svg>`;

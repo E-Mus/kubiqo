@@ -4,6 +4,7 @@
  */
 import { LEGAL } from '../config/legal';
 import { PROJECT_STORAGE_KEY } from '../core/projects';
+import { THEME_STORAGE_KEY } from './theme';
 import { h, icon } from './dom';
 import { I } from './icons';
 
@@ -45,7 +46,7 @@ function datenschutz() {
         link('https://docs.github.com/de/site-policy/privacy-policies/github-general-privacy-statement', 'Datenschutzerklärung von GitHub'), '.'),
     ),
     section('Speicherung im Browser',
-      p(`Deine Projekte (Raummaße, Türen und Fenster, Möbel, Varianten und Einstellungen) speichert die App im lokalen Speicher deines Browsers (localStorage, Schlüssel „${PROJECT_STORAGE_KEY}“). Das gilt auch für den optionalen ungefähren Standort, den du für den Sonnenstand einstellen kannst. Diese Daten verlassen dein Gerät nicht und werden nicht an mich oder Dritte übertragen.`),
+      p(`Deine Projekte (Raummaße, Türen und Fenster, Möbel, Varianten und Einstellungen) speichert die App im lokalen Speicher deines Browsers (localStorage, Schlüssel „${PROJECT_STORAGE_KEY}“). Das gilt auch für den optionalen ungefähren Standort, den du für den Sonnenstand einstellen kannst, und für das gewählte Erscheinungsbild (Schlüssel „${THEME_STORAGE_KEY}“). Diese Daten verlassen dein Gerät nicht und werden nicht an mich oder Dritte übertragen.`),
       p('Du kannst sie jederzeit löschen: einzelne Projekte und Varianten in der App oder alles über die Website-Daten in den Einstellungen deines Browsers. Rechtsgrundlage ist § 25 Abs. 2 Nr. 2 TDDDG, da die Speicherung für die von dir gewünschte Funktion unbedingt erforderlich ist.'),
     ),
     section('Import, Export, Bilder und Videos',

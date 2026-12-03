@@ -11,6 +11,7 @@ import { Loader } from './Loader';
 import { legalLinks } from './Legal';
 import { MARK_SVG, WORDMARK_SVG } from './logo';
 import { RoomTrailer } from './RoomTrailer';
+import { openSettings } from './Settings';
 
 export class App {
   planner!: Planner;
@@ -228,6 +229,7 @@ export class App {
         btn(I.camera, 'Screenshot (PNG)', () => p.screenshot()),
         btn(I.film, 'Automatische Kamerafahrt und Video', () => this.trailer.open()),
         btn(I.info, 'Tastenkürzel (?)', () => this.showHelp(), 'desktop-help'),
+        btn(I.gear, 'Einstellungen', () => openSettings()),
         file,
       ),
       group(
