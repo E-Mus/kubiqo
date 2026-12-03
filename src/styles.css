@@ -49,9 +49,11 @@ input, select { font: inherit; color: inherit; }
 .project-bar { min-height: 48px; background: #171719; overflow: visible; }
 .toolbar::-webkit-scrollbar { display: none; }
 .brand { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 2px; white-space: nowrap; }
-.brand b { font-size: 14px; letter-spacing: .01em; }
-.brand-mark { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid #574c3c; border-radius: 8px; color: var(--accent-2); background: #2a2520; }
-.brand-mark svg { width: 19px; height: 19px; }
+.brand { color: var(--text); }
+.brand-mark { display: none; width: 30px; height: 30px; }
+.brand-mark svg { width: 30px; height: 30px; display: block; }
+.brand-word { display: block; height: 30px; }
+.brand-word svg { height: 30px; width: auto; display: block; }
 .tb-group { display: flex; align-items: center; gap: 1px; padding: 2px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border); flex: none; }
 .tb-btn { width: 30px; height: 28px; border: 0; background: transparent; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: #c9c9cf; }
 .tb-btn:hover { background: var(--panel-3); color: #fff; }
@@ -299,8 +301,9 @@ td.cell.best::after { content: ' ★'; color: var(--accent-2); }
   .workspace .right-side { right: 0; }
   #app[data-mobile-panel="left"] .left-side, #app[data-mobile-panel="right"] .right-side { display: flex; }
   .project-bar { flex-wrap: wrap; padding: 6px 8px; }
-  .project-bar .brand b, .project-bar .desktop-help, .project-bar .project-variant-actions, .project-bar .tb-spacer { display: none; }
+  .project-bar .brand .brand-word, .project-bar .desktop-help, .project-bar .project-variant-actions, .project-bar .tb-spacer { display: none; }
   .project-bar .brand { padding: 0; }
+  .project-bar .brand .brand-mark { display: block; }
   .project-bar .project-switch { min-width: 110px; flex: 1 1 110px; }
   .project-bar .tb-btn { width: 28px; }
   .st-cursor, .st-hint, .st-flex { display: none; }

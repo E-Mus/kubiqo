@@ -28,7 +28,7 @@ function impressum() {
   return [
     section('Angaben gemäß § 5 DDG', ...address()),
     section('Verantwortlich für den Inhalt nach § 18 Abs. 2 MStV', p(missing(LEGAL.name, 'Name'), ', Anschrift wie oben.')),
-    section('Hinweis', p('Der Raumplaner ist ein privates, nicht kommerzielles Projekt. Die Beispielprojekte zeigen Planungsideen. Alle Angaben ohne Gewähr.')),
+    section('Hinweis', p('kubiqo ist ein privates, nicht kommerzielles Projekt zur 3D-Raumplanung. Die Beispielprojekte zeigen Planungsideen. Alle Angaben ohne Gewähr.')),
     section('Haftung für Links', p('Diese Seite verlinkt auf Seiten Dritter, auf deren Inhalte ich keinen Einfluss habe. Für diese Inhalte ist der jeweilige Anbieter verantwortlich. Bei Bekanntwerden von Rechtsverletzungen entferne ich solche Links umgehend.')),
   ];
 }
@@ -37,7 +37,7 @@ function datenschutz() {
   return [
     section('Verantwortlicher', ...address()),
     section('Kurz gesagt',
-      p('Der Raumplaner läuft vollständig in deinem Browser. Ich erhebe selbst keine personenbezogenen Daten. Es gibt keine Cookies, kein Tracking, keine Analyse-Werkzeuge, keine Konten und keine Inhalte von fremden Servern wie Schriften oder Karten.'),
+      p('kubiqo läuft vollständig in deinem Browser. Ich erhebe selbst keine personenbezogenen Daten. Es gibt keine Cookies, kein Tracking, keine Analyse-Werkzeuge, keine Konten und keine Inhalte von fremden Servern wie Schriften oder Karten.'),
     ),
     section('Hosting durch GitHub Pages',
       p('Die Website liegt bei GitHub Pages, einem Dienst der GitHub, Inc. (USA). Beim Aufruf verarbeitet GitHub technisch notwendige Daten in Server-Protokollen, insbesondere deine IP-Adresse, Datum und Uhrzeit, die abgerufene Datei und Angaben zu Browser und Betriebssystem. Das dient der sicheren und stabilen Bereitstellung der Seite. Rechtsgrundlage ist mein berechtigtes Interesse an einem zuverlässigen Betrieb nach Art. 6 Abs. 1 lit. f DSGVO.'),

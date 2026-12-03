@@ -1,8 +1,11 @@
-# Raumplaner
+# kubiqo
 
-Maßstabsgetreue 3D-Einrichtungsplanung mit eigenen Projekten. Die App läuft lokal
-mit Three.js, TypeScript und Vite. Das WG-Zimmer mit dem ursprünglichen Aufmaß,
-Balkon und den bisherigen Einrichtungskonzepten ist als Projekt enthalten.
+Maßstabsgetreue 3D-Einrichtungsplanung mit eigenen Projekten, live unter
+https://e-mus.github.io/raumplaner/. Die App läuft im Browser mit Three.js, TypeScript und Vite.
+Zwei Beispielprojekte mit Varianten sind enthalten.
+
+Das Logo baut den Namen aus Möbeln: k = Bettpfosten mit Leiter, u = Sofa, b = Regal mit Schallplatte,
+i = Stehlampe, q = Standspiegel, o = Sitzpouf (`src/ui/logo.ts`, dazu Ladebildschirm und Favicon in `index.html`).
 
 ## Starten
 

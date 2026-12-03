@@ -49,7 +49,7 @@ export class ProjectsUI {
     onclick: () => this.show(),
   }, glyph(I.home), h('span', { class: 'project-switch__body' },
     h('span', { class: 'project-switch__label' }, 'Projekte'),
-    h('span', { class: 'project-switch__name' }, 'Raumplaner'),
+    h('span', { class: 'project-switch__name' }, 'kubiqo'),
   ));
 
   private readonly dialog = h('dialog', { class: 'project-dialog', 'aria-labelledby': 'projects-title' });
@@ -69,7 +69,7 @@ export class ProjectsUI {
 
   refresh() {
     const active = this.actions.list().find((project) => project.active);
-    this.el.querySelector('.project-switch__name')!.textContent = active?.name ?? 'Raumplaner';
+    this.el.querySelector('.project-switch__name')!.textContent = active?.name ?? 'kubiqo';
     const label = active ? `Projekte öffnen · ${active.name}` : 'Projekte öffnen';
     this.el.setAttribute('aria-label', label);
     this.el.title = label;

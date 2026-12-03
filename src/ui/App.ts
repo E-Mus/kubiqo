@@ -9,6 +9,7 @@ import { openCompare, openSaveDialog } from './Compare';
 import { ProjectsUI } from './Projects';
 import { Loader } from './Loader';
 import { legalLinks } from './Legal';
+import { MARK_SVG, WORDMARK_SVG } from './logo';
 import { RoomTrailer } from './RoomTrailer';
 
 export class App {
@@ -130,7 +131,7 @@ export class App {
     const btn = (svg: string, title: string, on: () => void, cls = '') => h('button', { class: `tb-btn ${cls}`, title, 'aria-label': title, onclick: on }, icon(svg));
     const group = (...els: Node[]) => h('div', { class: 'tb-group' }, ...els);
 
-    const brand = h('div', { class: 'brand' }, icon(I.home, 'brand-mark'), h('b', null, 'Raumplaner'));
+    const brand = h('div', { class: 'brand' }, h('span', { class: 'brand-mark', html: MARK_SVG }), h('span', { class: 'brand-word', html: WORDMARK_SVG }));
 
     this.variantSelect.addEventListener('change', () => {
       const v = this.variantSelect.value;
