@@ -34,7 +34,7 @@ Möbel wachsen mit, statt sich zu strecken. Beim Bücherregal folgt die Zahl der
 
 Beim ersten Start legt die App zwei Beispielprojekte an: **Beispiel: Altbau-Loft mit Balkon** (das WG-Zimmer) mit den Varianten Begehbarer Kleiderschrank, Studio, Tunnel und Am Fenster sowie **Beispiel: Plattenbude mit Schräge** (Ollis Zimmer) mit vier Varianten. In der Projektübersicht fügst du unter **Beispielprojekte** jederzeit eine neue Kopie hinzu. Projekte löschst du in der Übersicht, Varianten unter **Varianten** mit dem Papierkorb. Das letzte Projekt bleibt erhalten.
 
-Beim Start und beim Wechsel des Projekts zeigt die App einen Ladebildschirm, bis Möbel, Materialien und das erste Bild bereit sind.
+Beim Start und beim Wechsel des Projekts zeigt die App einen Ladebildschirm, bis Möbel, Materialien und das erste Bild bereit sind. Darin läuft ein Möbel-Tetris: Ohne Eingabe stapelt eine Demo Regal, Kommode, Bett, TV-Board, Schreibtisch, Sofa, Stuhl, Stehlampe und Pflanze. Wer antippt oder klickt, spielt selbst: Pfeiltasten oder Wischen schieben, Tippen oder ↑ dreht, Leertaste oder Wischen nach unten lässt fallen. Ist die App fertig geladen, während jemand spielt, erscheint **Zum Planer** statt eines Abbruchs.
 
 Die Beispiele entstehen aus `src/projects/examples.ts`; Ollis Maße und Varianten stehen in `src/projects/olli.ts`. `npm run project:olli` schreibt zusätzlich die Importdatei `projekte/zimmer-olli.json` und prüft jede Variante auf Kollisionen und Laufwege.
 
