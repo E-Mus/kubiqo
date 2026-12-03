@@ -12,6 +12,7 @@
     "validate:projects": "node --import tsx scripts/validate-projects.ts",
     "validate:furniture": "node --import tsx scripts/validate-furniture.ts",
     "project:olli": "node --import tsx scripts/export-olli.ts",
+    "check:legal": "node --import tsx scripts/check-legal.ts",
     "plate": "tsx scripts/plate-calc.ts"
   },
   "dependencies": {

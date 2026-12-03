@@ -37,7 +37,7 @@ Die Beispiele entstehen aus `src/projects/examples.ts`; Ollis Maße und Variante
 
 ## Veröffentlichen auf GitHub Pages
 
-Der Workflow `.github/workflows/pages.yml` baut die App und veröffentlicht `dist/`. Einmalig im Repository unter **Settings → Pages** als Quelle **GitHub Actions** wählen. Solange das Repository privat ist (Pages braucht dann GitHub Pro), startet er nur von Hand unter **Actions → GitHub Pages → Run workflow**. Die App nutzt relative Pfade (`base: './'`) und läuft deshalb unter `https://<konto>.github.io/<repo>/`. Projekte bleiben im Browser der Besucher gespeichert.
+Der Workflow `.github/workflows/pages.yml` baut die App bei jedem Push auf `main` und veröffentlicht `dist/`. Einmalig im Repository unter **Settings → Pages** als Quelle **GitHub Actions** wählen. Impressum und Datenschutzerklärung erreichst du über die Links in der Statusleiste und in der Projektübersicht. Die Pflichtangaben stehen in `src/config/legal.ts`; solange dort etwas fehlt, bricht `npm run check:legal` und damit der Deploy ab. Die App nutzt relative Pfade (`base: './'`) und läuft deshalb unter `https://<konto>.github.io/<repo>/`. Projekte bleiben im Browser der Besucher gespeichert.
 
 Das Film-Symbol im Projektkopf öffnet eine automatische zwölf Sekunden lange Kamerafahrt. Mit **Video speichern** zeichnet der Browser die Fahrt auf und lädt sie als WebM oder MP4 herunter. Das verfügbare Format hängt vom Browser ab.
 

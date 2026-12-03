@@ -8,6 +8,7 @@ import { AnalysisPanel } from './AnalysisPanel';
 import { openCompare, openSaveDialog } from './Compare';
 import { ProjectsUI } from './Projects';
 import { Loader } from './Loader';
+import { legalLinks } from './Legal';
 import { RoomTrailer } from './RoomTrailer';
 
 export class App {
@@ -320,7 +321,7 @@ export class App {
 
   private bindStatus() {
     const p = this.planner;
-    this.status.append(this.cursorEl, this.selEl, this.sumEl, h('span', { class: 'st-flex' }), this.hintEl);
+    this.status.append(this.cursorEl, this.selEl, this.sumEl, h('span', { class: 'st-flex' }), this.hintEl, legalLinks('legal-links st-legal'));
     p.on('cursor', (c) => {
       this.cursorEl.textContent = c ? `x ${(c[0] * 100).toFixed(1).replace('.', ',')} · y ${(c[1] * 100).toFixed(1).replace('.', ',')} cm` : '–';
     });

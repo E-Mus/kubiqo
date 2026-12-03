@@ -4,6 +4,7 @@ import { signedArea } from '../core/math2d';
 import { clear, h, icon } from './dom';
 import { I } from './icons';
 import { ProjectPlanPreview } from './ProjectPlanPreview';
+import { legalLinks } from './Legal';
 import './projects.css';
 
 export interface ProjectActions {
@@ -136,6 +137,7 @@ export class ProjectsUI {
         h('p', { class: 'project-guidance' }, 'Fügt eine neue Kopie hinzu. Deine Projekte bleiben unverändert.'),
         examples),
       h('div', { class: 'project-footer' }, button('Schließen', () => this.dialog.close(), 'subtle'),
+        legalLinks('legal-links project-legal'),
         button('Neues Projekt', () => this.start(), 'primary', I.plus)),
     );
   }

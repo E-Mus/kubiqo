@@ -1,10 +1,11 @@
 # Baut die App und veröffentlicht sie auf GitHub Pages.
 # Einmalig im Repo: Settings → Pages → Source „GitHub Actions“.
-# Pages aus einem privaten Repo braucht GitHub Pro. Solange das Repo privat ist, startet der Workflow
-# nur von Hand (Actions → GitHub Pages → Run workflow). Für automatische Updates `push: branches: [main]` ergänzen.
+# Bricht ab, solange die Impressum-Angaben in src/config/legal.ts fehlen.
 name: GitHub Pages
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -26,6 +27,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run check:legal
       - run: npm run build
       - run: npm run validate:projects
       - run: npm run validate:furniture

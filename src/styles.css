@@ -329,3 +329,17 @@ td.cell.best::after { content: ' ★'; color: var(--accent-2); }
 .daylight-info .kv span { color: var(--muted, #9aa0a6); white-space: nowrap; }
 .daylight-info .kv b { font-weight: 500; text-align: right; }
 .daylight-info + * input[type=date], .section input[type=date] { color-scheme: dark; }
+
+/* Impressum & Datenschutz */
+.link-btn { border: 0; background: none; padding: 0; font: inherit; color: var(--muted); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.link-btn:hover, .link-btn:focus-visible { color: var(--text, #ececf0); }
+.legal-links { white-space: nowrap; color: var(--muted); }
+.st-legal { margin-left: auto; padding-left: 12px; font-size: 11px; flex-shrink: 0; }
+.project-legal { margin-right: auto; margin-left: 12px; font-size: 12px; align-self: center; }
+.modal.legal { width: min(620px, calc(100vw - 32px)); }
+.modal.legal .modal-head h2 { flex: 1; }
+.legal-body { gap: 4px; line-height: 1.55; font-size: 13px; }
+.legal-body h3 { margin: 10px 0 2px; font-size: 13px; }
+.legal-body p { margin: 0 0 6px; }
+.legal-body a { color: var(--accent-2); }
+.legal-backdrop { z-index: 200; }
