@@ -5,13 +5,13 @@
  */
 export const LEGAL = {
   /** Vor- und Nachname */
-  name: '',
+  name: 'Erasmus Schmidt',
   /** Straße und Hausnummer */
-  street: '',
+  street: 'Schnellerstraße 62',
   /** Postleitzahl und Ort */
-  city: '',
+  city: '12439 Berlin',
   /** E-Mail-Adresse für Kontakt und Datenschutzanfragen */
-  email: '',
+  email: 'info@erasmus-schmidt.de',
   /** Stand der Texte */
   updated: 'Dezember 2026',
 };
