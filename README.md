@@ -1,7 +1,7 @@
 # kubiqo
 
 Maßstabsgetreue 3D-Einrichtungsplanung mit eigenen Projekten, live unter
-https://e-mus.github.io/raumplaner/. Die App läuft im Browser mit Three.js, TypeScript und Vite.
+https://e-mus.github.io/kubiqo/. Die App läuft im Browser mit Three.js, TypeScript und Vite.
 Zwei Beispielprojekte mit Varianten sind enthalten.
 
 Das Logo baut den Namen aus Möbeln: k = Bettpfosten mit Leiter, u = Sofa, b = Regal mit Schallplatte,
