@@ -1,7 +1,7 @@
 /**
  * Ladebildschirm aus index.html. Beim Start deckt er alles ab, bis die erste Ansicht fertig ist;
  * beim Projektwechsel liegt er halbtransparent über der Oberfläche, bis Möbel und Materialien bereit sind.
- * Darin läuft das Möbel-Tetris; wer selbst spielt, verlässt den Bildschirm erst über „Zum Planer“.
+ * Ein Klick aufs Logo startet das Möbel-Tetris; wer spielt, verlässt den Bildschirm erst über „Zum Planer“.
  */
 import { BootGame } from './boot/BootGame';
 
@@ -27,10 +27,9 @@ export class Loader {
     const canvas = this.el.querySelector<HTMLCanvasElement>('.boot__game');
     this.game = canvas ? new BootGame(canvas, this.el.querySelector<HTMLElement>('.boot__hint')) : null;
     if (this.game) {
-      this.game.onModeChange = (playing) => this.el.classList.toggle('playing', playing);
-      this.game.onExit = () => { if (this.waiting) this.finish(); };
+      this.game.onExit = () => (this.waiting ? this.finish() : this.endGame());
+      this.el.querySelector('.boot__logo')?.addEventListener('click', () => this.startGame());
       this.el.querySelector('.boot__go')?.addEventListener('click', () => this.finish());
-      if (!this.el.classList.contains('done')) this.game.start();
     }
   }
 
@@ -47,7 +46,21 @@ export class Loader {
     this.waiting = false;
     this.el.classList.toggle('overlay', overlay);
     this.el.classList.remove('done', 'ready');
-    this.game?.start();
+    this.endGame();
+  }
+
+  /** Logo angeklickt: Spielfeld zeigen und neue Runde beginnen */
+  private startGame() {
+    if (!this.game || this.el.classList.contains('done') || this.el.classList.contains('gaming')) return;
+    this.el.classList.add('gaming');
+    // Fokus vom Logo nehmen: die Leertaste soll fallen lassen, nicht den Knopf erneut auslösen
+    (document.activeElement as HTMLElement | null)?.blur();
+    this.game.play();
+  }
+
+  private endGame() {
+    this.el.classList.remove('gaming');
+    this.game?.stop();
   }
 
   /** Ausblenden; läuft gerade ein selbst gespieltes Spiel, bleibt es offen, bis der Nutzer weitergeht */
@@ -63,9 +76,9 @@ export class Loader {
 
   private finish() {
     this.waiting = false;
-    this.el.classList.remove('ready', 'playing');
+    this.el.classList.remove('ready');
     this.el.classList.add('done');
-    this.game?.stop();
+    this.endGame();
   }
 
   /**

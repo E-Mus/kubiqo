@@ -1,36 +1,28 @@
 /**
- * Möbel-Tetris im Ladebildschirm. Ohne Eingabe spielt eine Demo; Antippen übernimmt die Steuerung.
- * Läuft nur, solange der Ladebildschirm sichtbar ist (start/stop über den Loader).
+ * Möbel-Tetris im Ladebildschirm. Normal zeigt der Ladebildschirm nur das Logo;
+ * ein Klick darauf startet das Spiel (play), der Loader beendet es mit stop().
  */
 import { renderPiece, shapeOf, type PieceType } from './pieces';
-import { COLS, ROWS, Tetris, choosePlacement, pilotStep } from './tetris';
+import { COLS, ROWS, Tetris } from './tetris';
 
 const CELL = 18;
-const DEMO_TICK = 70;
 const CLEAR_MS = 260;
 
-type Mode = 'demo' | 'play' | 'over';
+type Mode = 'idle' | 'play' | 'over';
 
 export class BootGame {
-  /** Wird aufgerufen, wenn der Nutzer das Spiel per Esc oder Schaltfläche verlässt */
+  /** Esc: das Spiel verlassen */
   onExit: () => void = () => {};
-  /** Wird aufgerufen, wenn der Modus wechselt (Demo ↔ selbst spielen) */
-  onModeChange: (playing: boolean) => void = () => {};
 
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly game = new Tetris();
   private readonly art = new Map<PieceType, HTMLCanvasElement[]>();
   private readonly coarse = matchMedia('(pointer: coarse)').matches;
-  private readonly still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  private mode: Mode = 'demo';
-  private running = false;
+  private mode: Mode = 'idle';
   private frame = 0;
   private last = 0;
   private acc = 0;
-  private tick = 0;
-  private target: { rot: number; x: number } | null = null;
   private clearing: { rows: number[]; until: number } | null = null;
-  private fade = 1;
   private pointer: { id: number; x: number; y: number; sx: number; sy: number; piece: object | null; t: number; moved: boolean; dx: number; dy: number } | null = null;
   private dpr = 1;
 
@@ -44,47 +36,49 @@ export class BootGame {
     this.setHint();
   }
 
-  get playing() { return this.mode !== 'demo'; }
+  get playing() { return this.mode !== 'idle'; }
 
-  start() {
-    if (this.running) return;
-    this.running = true;
+  /** Neue Runde starten */
+  play() {
     this.resize();
-    if (this.mode === 'demo') this.restartDemo();
+    this.game.reset();
+    this.clearing = null;
+    this.acc = 0;
+    this.setMode('play');
+    this.game.spawn();
+    cancelAnimationFrame(this.frame);
     this.last = performance.now();
-    if (this.still && this.mode === 'demo') { this.draw(); return; }
     this.frame = requestAnimationFrame(this.loop);
   }
 
   stop() {
-    this.running = false;
     cancelAnimationFrame(this.frame);
-    if (this.mode !== 'demo') this.setMode('demo');
+    this.pointer = null;
+    this.setMode('idle');
   }
 
   private setMode(mode: Mode) {
-    const was = this.playing;
     this.mode = mode;
     this.setHint();
-    if (was !== this.playing) this.onModeChange(this.playing);
   }
 
   private setHint() {
     if (!this.hint) return;
-    this.hint.textContent = this.mode === 'demo'
-      ? (this.coarse ? 'Antippen und selbst spielen' : 'Anklicken und selbst spielen')
+    this.hint.textContent = this.mode === 'idle'
+      ? (this.coarse ? 'Tipp aufs Logo für eine Runde Möbel-Tetris' : 'Klick aufs Logo für eine Runde Möbel-Tetris')
       : this.mode === 'over'
-        ? 'Voll! Antippen für eine neue Runde'
+        ? 'Antippen für eine neue Runde'
         : this.coarse
           ? 'Wischen zum Schieben · Tippen dreht · nach unten wischen lässt fallen'
           : '← → schieben · ↑ drehen · Leertaste fallen lassen · Esc beenden';
   }
 
   private resize() {
-    this.dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
-    const w = COLS * CELL, h = ROWS * CELL;
-    this.canvas.width = Math.round(w * this.dpr);
-    this.canvas.height = Math.round(h * this.dpr);
+    const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
+    if (dpr === this.dpr && this.canvas.width === Math.round(COLS * CELL * dpr)) return;
+    this.dpr = dpr;
+    this.canvas.width = Math.round(COLS * CELL * dpr);
+    this.canvas.height = Math.round(ROWS * CELL * dpr);
     this.art.clear();
   }
 
@@ -96,54 +90,15 @@ export class BootGame {
 
   // ---------- Ablauf ----------
 
-  private restartDemo() {
-    this.game.reset();
-    this.clearing = null;
-    this.target = null;
-    this.fade = 1;
-    if (this.still) {
-      // ohne Bewegung: ein paar Steine fertig gestapelt zeigen
-      for (let i = 0; i < 7 && this.spawnNext(); i++) {
-        const t = this.target!;
-        while (pilotStep(this.game, t, 0));
-        this.settle();
-      }
-    }
-  }
-
-  private startPlay() {
-    this.game.reset();
-    this.clearing = null;
-    this.target = null;
-    this.fade = 1;
-    this.acc = 0;
-    this.setMode('play');
-    this.spawnNext();
-    if (this.still && this.running) this.frame = requestAnimationFrame(this.loop);
-  }
-
-  private spawnNext(): boolean {
-    if (!this.game.spawn()) return false;
-    this.target = this.mode === 'demo' ? choosePlacement(this.game) : null;
-    this.tick = 0;
-    return true;
-  }
-
   /** Stein ablegen, volle Reihen markieren, nächsten Stein holen */
   private settle() {
     const full = this.game.lock();
     if (full === null) { this.gameOver(); return; }
     if (full.length) { this.clearing = { rows: full, until: performance.now() + CLEAR_MS }; return; }
-    this.afterLock();
-  }
-
-  private afterLock() {
-    if (this.mode === 'demo' && this.game.height() > ROWS - 5) { this.fade = 0.999; return; }
-    if (!this.spawnNext()) this.gameOver();
+    if (!this.game.spawn()) this.gameOver();
   }
 
   private gameOver() {
-    if (this.mode === 'demo') { this.fade = 0.999; return; }
     this.game.piece = null;
     this.setMode('over');
   }
@@ -153,25 +108,14 @@ export class BootGame {
   }
 
   private loop = (now: number) => {
-    if (!this.running) return;
+    if (this.mode === 'idle') return;
     const dt = Math.min(250, now - this.last);
     this.last = now;
-    if (this.fade < 1) {
-      // Demo voll: ausblenden und neu anfangen
-      this.fade -= dt / 400;
-      if (this.fade <= 0) { this.restartDemo(); this.spawnNext(); }
-    } else if (this.clearing) {
+    if (this.clearing) {
       if (now >= this.clearing.until) {
         this.game.clearRows(this.clearing.rows);
         this.clearing = null;
-        this.afterLock();
-      }
-    } else if (this.mode === 'demo') {
-      if (!this.game.piece && !this.spawnNext()) this.fade = 0.999;
-      this.acc += dt;
-      while (this.acc >= DEMO_TICK && this.game.piece && !this.clearing) {
-        this.acc -= DEMO_TICK;
-        if (!pilotStep(this.game, this.target ?? { rot: 0, x: 0 }, this.tick++)) this.settle();
+        if (!this.game.spawn()) this.gameOver();
       }
     } else if (this.mode === 'play' && this.game.piece) {
       this.acc += dt;
@@ -198,15 +142,10 @@ export class BootGame {
       this.settle();
       this.acc = 0;
     }
-    if (this.still) this.draw();
-  }
-
-  private visible() {
-    return this.running && this.canvas.isConnected && getComputedStyle(this.canvas).visibility !== 'hidden';
   }
 
   private onKey = (e: KeyboardEvent) => {
-    if (!this.visible()) return;
+    if (this.mode === 'idle') return;
     const map: Record<string, 'left' | 'right' | 'rotate' | 'down' | 'drop'> = {
       ArrowLeft: 'left', a: 'left', A: 'left',
       ArrowRight: 'right', d: 'right', D: 'right',
@@ -214,13 +153,9 @@ export class BootGame {
       ArrowDown: 'down', s: 'down', S: 'down',
       ' ': 'drop',
     };
-    if (this.mode === 'demo') {
-      if ((e.key === 'Enter' || e.key === ' ') && document.activeElement === this.canvas) { e.preventDefault(); this.startPlay(); }
-      return;
-    }
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.setMode('demo'); this.restartDemo(); this.onExit(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.onExit(); return; }
     if (this.mode === 'over') {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); this.startPlay(); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); this.play(); }
       return;
     }
     const action = map[e.key];
@@ -264,7 +199,7 @@ export class BootGame {
     if (!p || p.id !== e.pointerId) return;
     const quick = performance.now() - p.t < 280;
     const totalX = e.clientX - p.sx, totalY = e.clientY - p.sy;
-    if (this.mode === 'demo' || this.mode === 'over') { if (Math.hypot(totalX, totalY) < 12) this.startPlay(); return; }
+    if (this.mode === 'over') { if (Math.hypot(totalX, totalY) < 12) this.play(); return; }
     if (p.piece !== this.game.piece) return;
     if (!p.moved && quick && Math.hypot(totalX, totalY) < 12) this.act('rotate');
     // schnell nach unten gewischt: ganz fallen lassen
@@ -289,7 +224,6 @@ export class BootGame {
     for (let y = 1; y < ROWS; y++) { ctx.moveTo(0, Math.round(y * s) + 0.5); ctx.lineTo(W, Math.round(y * s) + 0.5); }
     ctx.stroke();
 
-    ctx.globalAlpha = Math.max(0, this.fade);
     const cs = Math.round(s);
     this.game.board.forEach((row, y) => row.forEach((cell, x) => {
       if (!cell) return;
@@ -300,15 +234,13 @@ export class BootGame {
     if (p) {
       const img = this.sprite(p.type, p.rot);
       const shape = shapeOf(p.type, p.rot);
-      if (this.mode === 'play') {
-        // Schatten zeigt, wo der Stein landet
-        const gy = this.game.landingY();
-        if (gy !== p.y) {
-          ctx.globalAlpha = 0.18;
-          ctx.drawImage(img, p.x * s, gy * s, shape.w * s, shape.h * s);
-        }
+      // Schatten zeigt, wo der Stein landet
+      const gy = this.game.landingY();
+      if (gy !== p.y) {
+        ctx.globalAlpha = 0.18;
+        ctx.drawImage(img, p.x * s, gy * s, shape.w * s, shape.h * s);
       }
-      ctx.globalAlpha = Math.max(0, this.fade);
+      ctx.globalAlpha = 1;
       ctx.drawImage(img, p.x * s, p.y * s, shape.w * s, shape.h * s);
     }
 
@@ -320,7 +252,7 @@ export class BootGame {
     }
     ctx.globalAlpha = 1;
 
-    if (this.mode !== 'demo') {
+    {
       ctx.font = `${11 * this.dpr}px Inter, -apple-system, system-ui, sans-serif`;
       ctx.fillStyle = '#9b9ba3';
       ctx.textBaseline = 'top';
