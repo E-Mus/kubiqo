@@ -1,7 +1,8 @@
 /**
  * Ladebildschirm aus index.html. Beim Start deckt er alles ab, bis die erste Ansicht fertig ist;
  * beim Projektwechsel liegt er halbtransparent über der Oberfläche, bis Möbel und Materialien bereit sind.
- * Ein Klick aufs Logo startet das Möbel-Tetris; wer spielt, verlässt den Bildschirm erst über „Zum Planer“.
+ * Ein Klick aufs Logo (hier oder oben in der App, siehe `openGame`) startet das Möbel-Tetris;
+ * wer spielt, verlässt den Bildschirm erst über „Zum Planer“ oder Esc.
  */
 import { BootGame } from './boot/BootGame';
 
@@ -47,6 +48,18 @@ export class Loader {
     this.el.classList.toggle('overlay', overlay);
     this.el.classList.remove('done', 'ready');
     this.endGame();
+  }
+
+  /** Möbel-Tetris jederzeit öffnen (Logo in der Kopfleiste); lädt gerade etwas, läuft es im Ladebildschirm */
+  openGame() {
+    if (!this.game) return;
+    if (this.el.classList.contains('done')) {
+      this.waiting = true;
+      this.el.classList.add('overlay', 'ready');
+      this.el.classList.remove('done');
+      this.text.textContent = 'Kurze Pause vom Planen.';
+    }
+    this.startGame();
   }
 
   /** Logo angeklickt: Spielfeld zeigen und neue Runde beginnen */

@@ -131,7 +131,13 @@ export class App {
     const btn = (svg: string, title: string, on: () => void, cls = '') => h('button', { class: `tb-btn ${cls}`, title, 'aria-label': title, onclick: on }, icon(svg));
     const group = (...els: Node[]) => h('div', { class: 'tb-group' }, ...els);
 
-    const brand = h('div', { class: 'brand' }, h('span', { class: 'brand-mark', html: MARK_SVG }), h('span', { class: 'brand-word', html: WORDMARK_SVG }));
+    // Das Logo öffnet das Möbel-Tetris aus dem Ladebildschirm
+    const playGame = () => this.loader.openGame();
+    const brand = h('div', {
+      class: 'brand', role: 'button', tabindex: '0', title: 'Möbel-Tetris spielen', 'aria-label': 'kubiqo – Möbel-Tetris spielen',
+      style: { cursor: 'pointer' }, onclick: playGame,
+      onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); playGame(); } },
+    }, h('span', { class: 'brand-mark', html: MARK_SVG }), h('span', { class: 'brand-word', html: WORDMARK_SVG }));
 
     this.variantSelect.addEventListener('change', () => {
       const v = this.variantSelect.value;
