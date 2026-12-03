@@ -5,8 +5,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Raumplaner</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d1d1f'/%3E%3Cpath d='M8 23V12l8-5 8 5v11' fill='none' stroke='%23e8c79a' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <style>
+      /* Ladebildschirm: steht im HTML, damit er schon während des Ladens der Skripte sichtbar ist */
+      html, body { margin: 0; height: 100%; background: #121214; }
+      .boot { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; background: #121214; color: #ececf0;
+        font: 14px/1.4 Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif; transition: opacity .35s ease, visibility .35s; }
+      .boot.done { opacity: 0; visibility: hidden; }
+      .boot.overlay { background: rgba(18, 18, 20, .82); backdrop-filter: blur(3px); }
+      .boot__card { display: grid; justify-items: center; gap: 14px; width: min(280px, 80vw); text-align: center; }
+      .boot__mark { width: 52px; height: 52px; animation: boot-pulse 1.6s ease-in-out infinite; }
+      .boot__title { font-size: 17px; font-weight: 600; letter-spacing: .01em; }
+      .boot__bar { width: 100%; height: 4px; border-radius: 4px; background: #2a2a30; overflow: hidden; }
+      .boot__bar i { display: block; height: 100%; width: 8%; border-radius: inherit; background: #e8c79a; transition: width .3s ease; }
+      .boot__text { min-height: 1.4em; color: #9b9ba3; font-size: 13px; }
+      @keyframes boot-pulse { 50% { transform: translateY(-3px); opacity: .75; } }
+      @media (prefers-reduced-motion: reduce) { .boot__mark { animation: none; } .boot, .boot__bar i { transition: none; } }
+    </style>
   </head>
   <body>
+    <div id="boot" class="boot" role="status" aria-live="polite">
+      <div class="boot__card">
+        <svg class="boot__mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#1d1d1f"/><path d="M8 23V12l8-5 8 5v11" fill="none" stroke="#e8c79a" stroke-width="2.4" stroke-linejoin="round"/></svg>
+        <div class="boot__title">Raumplaner</div>
+        <div class="boot__bar"><i></i></div>
+        <div class="boot__text">Programm wird geladen …</div>
+      </div>
+    </div>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

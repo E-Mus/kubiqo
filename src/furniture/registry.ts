@@ -13,6 +13,7 @@ import { mediaShelf } from './defs/media';
 import { balconyDecor, chandelier, controlTerminal, deskLamp, fairyString, tunnelLights } from './defs/showcase';
 import { hammock } from './defs/hammock';
 import { sofaElement } from './defs/elementSofa';
+import { mirror, turntable, wallShelf } from './defs/accessories';
 import { bed, cabinet, diningChair, kitchenUnit, table, writingDesk } from './defs/universal';
 import type { BuildContext, Collider, FurnitureDef } from './types';
 import { defaults } from './types';
@@ -54,22 +55,25 @@ export const DEFS: Record<FurnitureType, FurnitureDef> = {
   hammock,
   sofaElement,
   balconyDecor,
+  mirror,
+  wallShelf,
+  turntable,
 };
 
 export const UNIVERSAL_LIBRARY: ReadonlyArray<{ label: string; types: readonly FurnitureType[] }> = [
-  { label: 'Wohnen', types: ['couch', 'armchair', 'coffeeTable'] },
+  { label: 'Wohnen', types: ['couch', 'armchair', 'coffeeTable', 'turntable'] },
   { label: 'Schlafen', types: ['bed', 'wardrobe'] },
   { label: 'Arbeiten', types: ['writingDesk', 'officeChair'] },
   { label: 'Essen & Küche', types: ['table', 'diningChair', 'kitchenUnit'] },
-  { label: 'Stauraum', types: ['cabinet', 'bookshelf', 'sideboard', 'clothesRack'] },
-  { label: 'Licht & Deko', types: ['floorLamp', 'deskLamp', 'rug', 'plant'] },
+  { label: 'Stauraum', types: ['cabinet', 'bookshelf', 'kallax', 'wallShelf', 'sideboard', 'clothesRack'] },
+  { label: 'Licht & Deko', types: ['floorLamp', 'deskLamp', 'mirror', 'rug', 'plant'] },
 ];
 
 export const LIBRARY_ORDER: FurnitureType[] = [
   'loftBed', 'desk', 'officeChair', 'kallax',
   'couch', 'sofaElement', 'armchair', 'hammock', 'chest', 'coffeeTable', 'rug',
   'crateShelf', 'sideboard', 'screen', 'projector',
-  'mediaShelf', 'wardrobe', 'clothesRack', 'heavyShelf', 'bookshelf', 'platform', 'contourBoard', 'pipeRail', 'chandelier', 'controlTerminal', 'tunnelLights', 'fairyString', 'balconyDecor',
+  'mediaShelf', 'turntable', 'wallShelf', 'mirror', 'wardrobe', 'clothesRack', 'heavyShelf', 'bookshelf', 'platform', 'contourBoard', 'pipeRail', 'chandelier', 'controlTerminal', 'tunnelLights', 'fairyString', 'balconyDecor',
   'trafficCone', 'cableDrum', 'pallet', 'beerCrate', 'scaffoldShelf', 'barrel', 'roadSign', 'workLight', 'streetBarrier', 'warningLight',
   'windowCurtain', 'ledStrip', 'floorLamp', 'deskLamp', 'plant',
 ];
@@ -80,9 +84,23 @@ export function getDef(type: FurnitureType): FurnitureDef {
   return d;
 }
 
+/**
+ * Automatiken, die nachträglich eingeführt wurden: [Automatik-Schalter, feste Anzahl].
+ * Wer die Anzahl ausdrücklich setzt (gespeicherte Pläne, Vorlagen), behält sie.
+ */
+const AUTO_COUNTS: Partial<Record<FurnitureType, [string, string][]>> = {
+  bookshelf: [['autoShelves', 'shelves']],
+  wardrobe: [['autoDoors', 'doors']],
+  sideboard: [['autoFronts', 'fronts']],
+  cabinet: [['autoSections', 'sections']],
+};
+
 /** Parameter mit Standardwerten auffüllen (z. B. beim Laden alter Dateien) */
 export function withDefaults(type: FurnitureType, params: Params): Params {
-  return { ...defaults(getDef(type)), ...params };
+  const q: Params = { ...params };
+  for (const [auto, count] of AUTO_COUNTS[type] ?? []) if (!(auto in q) && count in q) q[auto] = false;
+  if (type === 'bookshelf' && !('fill' in q) && 'books' in q) q.fill = q.books === false ? 'none' : 'books';
+  return { ...defaults(getDef(type)), ...q };
 }
 
 const colliderCache = new Map<string, Collider[]>();

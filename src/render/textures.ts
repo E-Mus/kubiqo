@@ -430,7 +430,8 @@ export function paintedFloorTextures(wear: number) {
   const col = new Uint8ClampedArray(size * size * 4);
   const rough = new Uint8ClampedArray(size * size * 4);
   const bump = new Uint8ClampedArray(size * size * 4);
-  const red = [128, 34, 28], redDark = [96, 24, 21];
+  // Ochsenblut: rot lackierte Dielen, eher braun als rot
+  const red = [104, 40, 29], redDark = [74, 28, 21];
   const grey = [134, 131, 124], greyDark = [101, 99, 94];
   const thr = 0.8 - wear * 0.45; // Schwelle für Abplatzungen
   for (let y = 0; y < size; y++) {
@@ -453,7 +454,7 @@ export function paintedFloorTextures(wear: number) {
       const border = !worn && n + edgeBoost > thr - 0.025;
       const o = (y * size + x) * 4;
       let c: number[];
-      if (seam) c = [52, 20, 16];
+      if (seam) c = [42, 19, 14];
       else if (worn) {
         const g = grain * 0.5 + fbm(x / 6, y / 6, 77, 2) * 0.5;
         c = grey.map((v, k) => v + (greyDark[k] - v) * g);

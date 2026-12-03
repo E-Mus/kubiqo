@@ -1,6 +1,7 @@
 import type { Params } from '../../core/types';
 import type { FurnitureDef, ParamDef } from '../types';
 import { bool, num, str } from '../types';
+import { countFrom, fillCompartment, FILL_OPTIONS, rng, type FillKind } from '../fill';
 
 const finishes = [
   { value: 'oak', label: 'Eiche' },
@@ -207,6 +208,14 @@ function frontZone(p: Params, label: string, clearance: number) {
   return [{ label, polygon, yMin: 0.08, yMax: num(p, 'height') }];
 }
 
+/** Einteilung: Schubladen ca. 24 cm hoch, Türen ca. 50 cm breit, offene Fächer ca. 36 cm hoch */
+export function cabinetSections(p: Params) {
+  const front = str(p, 'front');
+  const span = front === 'doors' ? num(p, 'width') : num(p, 'height') - 0.06;
+  const module = front === 'doors' ? 0.5 : front === 'drawers' ? 0.24 : 0.36;
+  return countFrom(p, 'autoSections', 'sections', span, module, 1, 10);
+}
+
 export const cabinet: FurnitureDef = {
   type: 'cabinet',
   label: 'Schrank & Kommode',
@@ -221,19 +230,33 @@ export const cabinet: FurnitureDef = {
     { key: 'front', label: 'Front', type: 'select', default: 'drawers', group: 'Ausführung', options: [
       { value: 'doors', label: 'Türen' }, { value: 'drawers', label: 'Schubladen' }, { value: 'open', label: 'Offene Ablagen' },
     ] },
-    { key: 'sections', label: 'Fronten oder Fächer', type: 'number', unit: '', min: 1, max: 6, step: 1, default: 3, group: 'Ausführung' },
+    { key: 'autoSections', label: 'Einteilung automatisch', type: 'boolean', default: true, group: 'Ausführung', hint: 'Schubladen folgen der Höhe, Türen der Breite, Fächer der Höhe' },
+    { key: 'sections', label: 'Fronten oder Fächer', type: 'number', unit: '', min: 1, max: 10, step: 1, default: 3, group: 'Ausführung', showIf: (p) => !bool(p, 'autoSections', true) },
+    { key: 'fill', label: 'Inhalt', type: 'select', default: 'mixed', group: 'Ausführung', options: FILL_OPTIONS, showIf: (p) => str(p, 'front') === 'open' },
     finish('whiteLacquer'),
   ],
   variants: [
-    { group: 'Ausführung', label: 'Nachttisch', params: { width: 0.45, depth: 0.4, height: 0.52, front: 'drawers', sections: 2 } },
-    { group: 'Ausführung', label: 'Kommode', params: { width: 0.9, depth: 0.45, height: 0.85, front: 'drawers', sections: 3 } },
-    { group: 'Ausführung', label: 'Kleiderschrank', params: { width: 1.2, depth: 0.6, height: 2, front: 'doors', sections: 2 } },
-    { group: 'Ausführung', label: 'Offenes Regal', params: { width: 0.8, depth: 0.35, height: 1.78, front: 'open', sections: 5 } },
+    { group: 'Ausführung', label: 'Nachttisch', params: { width: 0.45, depth: 0.4, height: 0.52, front: 'drawers' } },
+    { group: 'Ausführung', label: 'Kommode', params: { width: 0.9, depth: 0.45, height: 0.85, front: 'drawers' } },
+    { group: 'Ausführung', label: 'Kleiderschrank', params: { width: 1.2, depth: 0.6, height: 2, front: 'doors' } },
+    { group: 'Ausführung', label: 'Offenes Regal', params: { width: 0.8, depth: 0.35, height: 1.78, front: 'open' } },
   ],
+  summary(p) {
+    const n = cabinetSections(p), front = str(p, 'front');
+    const w = num(p, 'width'), h = num(p, 'height') - 0.06;
+    const cm = (m: number) => `${Math.round(m * 100)} cm`;
+    if (front === 'doors') return [`${n} ${n === 1 ? 'Tür' : 'Türen'} à ${cm(w / n)}`];
+    if (front === 'drawers') return [`${n} ${n === 1 ? 'Schublade' : 'Schubladen'} à ${cm(h / n)} hoch`];
+    return [`${n} Fächer à ${cm(h / n)} hoch`];
+  },
+  onParamChange(key, value, p): Params {
+    if (key === 'autoSections' && value === false) return { sections: cabinetSections(p) };
+    return {};
+  },
   build(p, b) {
     const w = num(p, 'width') / 2, d = num(p, 'depth') / 2, h = num(p, 'height');
     const mat = str(p, 'material'), front = str(p, 'front');
-    const pieces = Math.max(1, Math.min(6, Math.round(num(p, 'sections'))));
+    const pieces = cabinetSections(p);
     const base = 0.06, board = 0.018, seam = 0.003;
     b.collider([-w, 0, -d], [w, h, d], 'Schrankkorpus');
     b.box([-w + 0.025, 0, -d + 0.025], [w - 0.025, base, d - 0.025], mat, { collide: false });
@@ -241,9 +264,12 @@ export const cabinet: FurnitureDef = {
       b.box([-w, base, -d], [w, h, -d + board], mat, { collide: false });
       b.box([-w, base, -d + board], [-w + board, h, d], mat, { collide: false });
       b.box([w - board, base, -d + board], [w, h, d], mat, { collide: false });
+      const R = rng(Math.round(w * 2000 + h * 100));
+      const fill = str(p, 'fill', 'mixed') as FillKind;
       for (let i = 0; i <= pieces; i++) {
         const y = base + (h - base - board) * i / pieces;
         b.box([-w + board, y, -d + board], [w - board, y + board, d], mat, { collide: false });
+        if (i < pieces) fillCompartment(b, fill, -w + board, w - board, y + board, (h - base - board) / pieces - board, d - 0.01, 2 * d - board - 0.02, R);
       }
       return;
     }
@@ -265,7 +291,7 @@ export const cabinet: FurnitureDef = {
     if (front === 'open') return [];
     return frontZone(p, front === 'drawers' ? 'Schubladen' : 'Schranktüren', front === 'drawers'
       ? num(p, 'depth') * 0.8
-      : num(p, 'width') / Math.max(1, Math.round(num(p, 'sections'))));
+      : num(p, 'width') / cabinetSections(p));
   },
   accessPoints(p) {
     return [{ label: 'Zugang zum Stauraum', pos: [0, num(p, 'depth') / 2 + 0.45] }];

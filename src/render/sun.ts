@@ -7,21 +7,80 @@ function lastSunday(year: number, month: number) {
   return Math.round((d.getTime() - Date.UTC(year, 0, 1)) / 86400000) + 1;
 }
 
-/** Mitteleuropäische Sommerzeit aktiv? (letzter So im März 2:00 MEZ bis letzter So im Oktober 3:00 MESZ) */
-export function isDST(dayOfYear: number, hourLocal: number, year = 2026) {
-  const a = lastSunday(year, 2), b = lastSunday(year, 9);
-  if (dayOfYear > a && dayOfYear < b) return true;
-  if (dayOfYear === a) return hourLocal >= 2;
-  if (dayOfYear === b) return hourLocal < 3;
+/** n-ter Sonntag eines Monats (Tag des Jahres, 1-basiert) */
+function nthSunday(year: number, month: number, n: number) {
+  const d = new Date(Date.UTC(year, month, 1));
+  d.setUTCDate(1 + ((7 - d.getUTCDay()) % 7) + 7 * (n - 1));
+  return Math.round((d.getTime() - Date.UTC(year, 0, 1)) / 86400000) + 1;
+}
+
+/** Sommerzeitregel: EU, Nordamerika, Südhalbkugel (Australien/Neuseeland) oder keine */
+export type DstRule = 'eu' | 'us' | 'south' | 'none';
+export interface TimeZoneSpec { utcOffset: number; dst: DstRule }
+/** Standard ohne Angabe: MEZ/MESZ */
+export const DEFAULT_ZONE: TimeZoneSpec = { utcOffset: 1, dst: 'eu' };
+
+export function zoneOf(o: { utcOffset?: number; dst?: DstRule } | undefined): TimeZoneSpec {
+  return { utcOffset: o?.utcOffset ?? DEFAULT_ZONE.utcOffset, dst: o?.dst ?? DEFAULT_ZONE.dst };
+}
+
+/** Gilt am Tag/zur Ortszeit die Sommerzeit der Regel? (Umstellungsstunde genähert) */
+export function dstActive(rule: DstRule, dayOfYear: number, hourLocal: number, year = 2026) {
+  const between = (a: number, b: number, ha: number, hb: number) => {
+    if (dayOfYear > a && dayOfYear < b) return true;
+    if (dayOfYear === a) return hourLocal >= ha;
+    if (dayOfYear === b) return hourLocal < hb;
+    return false;
+  };
+  if (rule === 'eu') return between(lastSunday(year, 2), lastSunday(year, 9), 2, 3);
+  if (rule === 'us') return between(nthSunday(year, 2, 2), nthSunday(year, 10, 1), 2, 2);
+  if (rule === 'south') {
+    // Sommerzeit von Anfang Oktober bis Anfang April
+    const end = nthSunday(year, 3, 1), start = nthSunday(year, 9, 1);
+    if (dayOfYear > end && dayOfYear < start) return false;
+    if (dayOfYear === end) return hourLocal < 3;
+    if (dayOfYear === start) return hourLocal >= 2;
+    return true;
+  }
   return false;
 }
 
+/** Mitteleuropäische Sommerzeit aktiv? (kompatibel) */
+export function isDST(dayOfYear: number, hourLocal: number, year = 2026) {
+  return dstActive('eu', dayOfYear, hourLocal, year);
+}
+
+/** Bezeichnung der Zone, z. B. „MEZ“, „MESZ“ oder „UTC−5“ */
+export function zoneLabel(zone: TimeZoneSpec, tz: number) {
+  if (zone.utcOffset === 1 && zone.dst === 'eu') return tz === 2 ? 'MESZ' : 'MEZ';
+  const sign = tz < 0 ? '−' : '+';
+  const a = Math.abs(tz), h = Math.floor(a), m = Math.round((a - h) * 60);
+  return `UTC${sign}${h}${m ? ':' + String(m).padStart(2, '0') : ''}`;
+}
+
+/** Aktuelles Datum und Uhrzeit in der Zone des Projekts */
+export function nowInZone(zone: TimeZoneSpec, now = new Date()) {
+  const at = (offset: number) => {
+    const d = new Date(now.getTime() + offset * 3600000);
+    const year = d.getUTCFullYear();
+    const dayOfYear = Math.round((Date.UTC(year, d.getUTCMonth(), d.getUTCDate()) - Date.UTC(year, 0, 1)) / 86400000) + 1;
+    return { year, dayOfYear, hour: d.getUTCHours() + d.getUTCMinutes() / 60 };
+  };
+  const std = at(zone.utcOffset);
+  return dstActive(zone.dst, std.dayOfYear, std.hour, std.year) ? at(zone.utcOffset + 1) : std;
+}
+
+/** Zeitzone grob aus dem Längengrad (Sonnenzeit, ohne Sommerzeit) */
+export function zoneFromLongitude(lon: number): TimeZoneSpec {
+  return { utcOffset: Math.round(lon / 15), dst: 'none' };
+}
+
 /**
- * Sonnenstand nach NOAA (Genauigkeit ~0,1°), für Ort, Datum und Ortszeit (MEZ/MESZ).
+ * Sonnenstand nach NOAA (Genauigkeit ~0,1°), für Ort, Datum und Ortszeit der Zone (Standard MEZ/MESZ).
  * Azimut 0° = Nord, im Uhrzeigersinn; Höhe in Grad inkl. Refraktion.
  */
-export function sunPositionAt(dayOfYear: number, hourLocal: number, latDeg: number, lonDeg = 13.4, year = 2026) {
-  const tz = isDST(dayOfYear, hourLocal, year) ? 2 : 1;
+export function sunPositionAt(dayOfYear: number, hourLocal: number, latDeg: number, lonDeg = 13.4, year = 2026, zone: TimeZoneSpec = DEFAULT_ZONE) {
+  const tz = zone.utcOffset + (dstActive(zone.dst, dayOfYear, hourLocal, year) ? 1 : 0);
   const utc = hourLocal - tz;
   const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
   const g = ((2 * Math.PI) / (leap ? 366 : 365)) * (dayOfYear - 1 + (utc - 12) / 24);

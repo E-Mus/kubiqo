@@ -16,10 +16,11 @@ export type ParamDef =
       assumption?: boolean;
       slider?: boolean;
       hint?: string;
+      showIf?: (p: Params) => boolean;
     }
-  | { key: string; label: string; type: 'select'; options: { value: string; label: string }[]; default: string; group?: string; assumption?: boolean; hint?: string }
-  | { key: string; label: string; type: 'boolean'; default: boolean; group?: string; assumption?: boolean; hint?: string }
-  | { key: string; label: string; type: 'text'; default: string; group?: string; assumption?: boolean; hint?: string };
+  | { key: string; label: string; type: 'select'; options: { value: string; label: string }[]; default: string; group?: string; assumption?: boolean; hint?: string; showIf?: (p: Params) => boolean }
+  | { key: string; label: string; type: 'boolean'; default: boolean; group?: string; assumption?: boolean; hint?: string; showIf?: (p: Params) => boolean }
+  | { key: string; label: string; type: 'text'; default: string; group?: string; assumption?: boolean; hint?: string; showIf?: (p: Params) => boolean };
 
 /** Achsparalleler Kollisionskörper im lokalen Möbelkoordinatensystem */
 export interface Collider {
@@ -100,6 +101,10 @@ export interface FurnitureDef {
   wallGap?: number;
   /** Möbel, die laut Aufgabe schon vorhanden sind */
   owned?: boolean;
+  /** Zusätzliche Änderungen, wenn ein Parameter umgestellt wird (z. B. Automatik aus → aktuelle Anzahl übernehmen) */
+  onParamChange?(key: string, value: Params[string], p: Params): Params;
+  /** Abgeleitete Werte für das Eigenschaften-Panel, z. B. „5 Fächer à 36 cm“ */
+  summary?(p: Params): string[];
   /** Schnellwahl-Varianten (Parameter-Sätze) für das Eigenschaften-Panel */
   variants?: { group: string; label: string; description?: string; params: Params; when?: (p: Params) => boolean }[];
 }

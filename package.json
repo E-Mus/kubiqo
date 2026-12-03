@@ -10,6 +10,8 @@
     "check": "tsc --noEmit",
     "validate": "node --import tsx scripts/validate-layouts.ts",
     "validate:projects": "node --import tsx scripts/validate-projects.ts",
+    "validate:furniture": "node --import tsx scripts/validate-furniture.ts",
+    "project:olli": "node --import tsx scripts/export-olli.ts",
     "plate": "tsx scripts/plate-calc.ts"
   },
   "dependencies": {

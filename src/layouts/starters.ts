@@ -18,7 +18,7 @@ export const STARTERS: Record<ProjectSetup['template'], StarterItem[]> = {
   empty: [],
   bedroom: [
     { type: 'bed', near: [0.24, 0.32] },
-    { type: 'cabinet', name: 'Nachttisch', near: [0.53, 0.16], params: { width: 0.42, depth: 0.39, height: 0.53, sections: 1 } },
+    { type: 'cabinet', name: 'Nachttisch', near: [0.53, 0.16], params: { width: 0.42, depth: 0.39, height: 0.53 } },
     { type: 'wardrobe', near: [0.82, 0.18] },
   ],
   living: [

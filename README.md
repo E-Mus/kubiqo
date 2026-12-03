@@ -17,11 +17,27 @@ npm run validate:projects  # prüft Migration, Grundrisse, Öffnungen und Starte
 ## Eigenes Projekt
 
 1. Öffne den Projektnamen oben und wähle **Neues Projekt**.
-2. Gib die Innenmaße in Zentimetern ein. Bei der L-Form misst du auch die Aussparung oben rechts.
+2. Gib die Innenmaße in Zentimetern ein. Bei der L-Form misst du auch die Aussparung oben rechts. Bei der Form **Mit schräger Ecke** gibst du an, wie weit die Schräge unten links entlang der unteren und der linken Wand reicht. Fenster können ein- oder zweiflügelig sein.
 3. Lege bei Bedarf Türen und Fenster an. Die Markierung in der Vorschau zeigt, von welcher Ecke der Abstand entlang der Wand gemessen wird.
 4. Starte leer oder mit einer Einrichtung für Schlafzimmer, Wohnzimmer oder Arbeitszimmer. Der Assistent setzt nur Möbel ein, für die er eine freie Position findet.
 
+Unter **Raum → Standort & Ausrichtung (optional)** wählst du eine ungefähre Region oder eigene Koordinaten mit Zeitzone und Sommerzeit sowie die Himmelsrichtung der oberen Wand. Ohne Angabe gilt Mitteleuropa (MEZ/MESZ). Die Angaben dienen nur dem Sonnenstand und bleiben im Browser. Ansichten, Lichtgruppen, Kinomodus und Sichtachsen erscheinen nur, wenn passende Möbel im Plan stehen. Wählst du die Sitz-, Schreibtisch- oder Bettansicht erneut, springt sie zum nächsten passenden Möbel.
+
 Im Bereich **Raum** kannst du Maße und Öffnungen nachträglich bearbeiten. Vorhandene Möbel behalten ihre Positionen. Die Analyse zeigt Konflikte, falls sie nach einer Änderung in eine Wand oder einen Öffnungsbereich ragen. Der Möbelkatalog lässt sich durchsuchen. Maße, Ausführungen und Materialien stellst du in den Eigenschaften ein.
+
+Möbel wachsen mit, statt sich zu strecken. Beim Bücherregal folgt die Zahl der Fächer der Höhe, ab 100 cm Breite kommen Trennwände dazu. Beim Kleiderschrank folgen die Türen der Breite, beim Sideboard die Fronten, bei der Kommode die Schubladen der Höhe. Bei der Couch werden die Sitzkissen mehr, während Armlehnen und Ottomane gleich bleiben. Die Automatik lässt sich je Möbel abschalten; dann gilt die zuletzt berechnete Anzahl. Regale füllen sich mit Büchern, Ordnern, Boxen oder Deko. Über den Eigenschaften steht, was daraus folgt, etwa „6 Fächer à 34 cm“. `npm run validate:furniture` baut alle Möbel mit minimalen und maximalen Maßen.
+
+## Beispielprojekte, Löschen und Ladebildschirm
+
+Beim ersten Start legt die App zwei Beispielprojekte an: **Beispiel: WG-Zimmer** mit den Varianten Begehbarer Kleiderschrank, Studio, Tunnel und Am Fenster sowie **Beispiel: Zimmer Olli** mit vier Varianten. In der Projektübersicht fügst du unter **Beispielprojekte** jederzeit eine neue Kopie hinzu. Projekte löschst du in der Übersicht, Varianten unter **Varianten** mit dem Papierkorb. Das letzte Projekt bleibt erhalten.
+
+Beim Start und beim Wechsel des Projekts zeigt die App einen Ladebildschirm, bis Möbel, Materialien und das erste Bild bereit sind.
+
+Die Beispiele entstehen aus `src/projects/examples.ts`; Ollis Maße und Varianten stehen in `src/projects/olli.ts`. `npm run project:olli` schreibt zusätzlich die Importdatei `projekte/zimmer-olli.json` und prüft jede Variante auf Kollisionen und Laufwege.
+
+## Veröffentlichen auf GitHub Pages
+
+Der Workflow `.github/workflows/pages.yml` baut die App und veröffentlicht `dist/`. Einmalig im Repository unter **Settings → Pages** als Quelle **GitHub Actions** wählen. Solange das Repository privat ist (Pages braucht dann GitHub Pro), startet er nur von Hand unter **Actions → GitHub Pages → Run workflow**. Die App nutzt relative Pfade (`base: './'`) und läuft deshalb unter `https://<konto>.github.io/<repo>/`. Projekte bleiben im Browser der Besucher gespeichert.
 
 Das Film-Symbol im Projektkopf öffnet eine automatische zwölf Sekunden lange Kamerafahrt. Mit **Video speichern** zeichnet der Browser die Fahrt auf und lädt sie als WebM oder MP4 herunter. Das verfügbare Format hängt vom Browser ab.
 

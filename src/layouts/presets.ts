@@ -887,6 +887,7 @@ const R_RUDOW: Preset = {
   id: 'R10', letter: 'R10', name: 'Schlaf-Ecksofa anthrazit (Kleinanzeige Rudow, 95 €)',
   summary: 'R mit dem Ecksofa aus der Kleinanzeige in Rudow statt der FRIHETEN: 225 cm breit, Ottomane 105 × 187 cm rechts (J-Form, an der KALLAX-Wand), Mikrofaser-Velours anthrazit, ausziehbar zur Liegefläche ca. 195 × 180 cm.',
   rationale: [
+    'Maße vom Nutzer nachgemessen: Sitzfläche 195 cm breit, Armlehne links 17 cm, Rücken und rechte Seite je 11 cm → Gesamtlänge 17 + 195 + 11 = 223 cm.',
     'Maße laut Anzeige: linker Teil ca. 120 × 104 cm, Ottomanenteil ca. 105 × 187 cm, Höhe ca. 66 cm plus Holzfüße 8 cm; Ausziehelement 99 × 81 × 40 cm; Liegefläche laut Foto ca. 195 × 180 cm.',
     'Die Ottomane endet 7 cm vor der 1×1-Stufe – die Treppe bleibt wie sie ist. Die Couch beginnt 93 cm vor dem Fenster, also hinter dem Schwenkbereich der Balkontür.',
     'Ausgezogen ragt die Liegefläche ca. 80 cm weiter in den Raum: dann ist der Weg zur Balkontür zu (nur nachts zum Schlafen).',
@@ -895,11 +896,215 @@ const R_RUDOW: Preset = {
   build: () => {
     const base = PRESETS.find((x) => x.id === 'R')!.build();
     const c = base.items.find((i) => i.type === 'couch');
-    if (c) { c.params = { ...c.params, shape: 'L', width: 2.25, depth: 1.04, seatHeight: 0.44, backHeight: 0.74, chaiseLength: 1.87, chaiseWidth: 1.05, chaiseSide: 'right', arms: 'wide', fabric: 'fabric_microfaser_anthrazit', accent: 'fabric_microfaser_anthrazit' }; c.x = 3.574 - 0.52 - 0.005; c.z = 0.93 + 1.125; c.name = 'Schlaf-Ecksofa anthrazit 225 × 187 (Kleinanzeige Rudow)'; }
+    if (c) { c.params = { ...c.params, shape: 'L', width: 2.23, depth: 1.04, seatHeight: 0.44, backHeight: 0.74, chaiseLength: 1.87, chaiseWidth: 1.05, chaiseSide: 'right', arms: 'custom', armLeft: 0.17, armRight: 0.11, backDepth: 0.11, fabric: 'fabric_microfaser_anthrazit', accent: 'fabric_microfaser_anthrazit' }; c.x = 3.574 - 0.52 - 0.005; c.z = 0.93 + 1.115; c.name = 'Schlaf-Ecksofa anthrazit 223 × 187 (Kleinanzeige Rudow)'; }
     return { ...base, name: 'R10 · Schlaf-Ecksofa anthrazit', origin: 'R10', items: base.items };
   },
 };
-PRESETS.splice(PRESETS.findIndex((x) => x.id === 'R') + 1, 0, ...R_HAMMOCKS, R_U, R_KA, R_SENF, ...R_BUFFEL, R_RUDOW);
+/* ---------- Neue grüne Cord-Ecksofas bis 800 € (Stand 01.12.2026, Preise bei BAUR/OTTO) ---------- */
+function rNeu(id: string, name: string, summary: string, rationale: string[], params: Params, w: number, d: number, label: string): Preset {
+  return {
+    id, letter: id, name, summary, rationale,
+    build: () => {
+      const base = PRESETS.find((x) => x.id === 'R')!.build();
+      const c = base.items.find((i) => i.type === 'couch');
+      // an der rechten Wand, Ottomane rechts (KALLAX-Seite), so weit wie möglich zum KALLAX geschoben → mehr Abstand zur Balkontür
+      if (c) { c.params = { ...c.params, shape: 'L', chaiseSide: 'right', arms: 'custom', accent: params.fabric, ...params, width: w, depth: d }; c.x = 3.574 - d / 2 - 0.005; c.z = 3.18 - w / 2; c.name = label; }
+      return { ...base, name: `${id} · ${name}`, origin: id, items: base.items };
+    },
+  };
+}
+const R_NEU_CORD: Preset[] = [
+  rNeu('R11', 'Elmau L, Cord salbeigrün (589 €)',
+    'Jockenhöfer Elmau, Ottomane L: 235 × 169 cm, Cord salbeigrün, Schlaffunktion (Liegefläche 122 × 191) und Bettkasten, Ottomane links oder rechts montierbar. Neu 589,99 € (Black-Friday-Preis, UVP höher), Lieferung ca. 6 Wochen.',
+    ['Maße laut Shop: Breite 235, Tiefe 90 cm, Ottomane vorne 82 cm breit und 169 cm tief, Armlehne 21 cm, Sitzhöhe 43 cm, Sitztiefe 50–75 cm.', 'Rücken-/Armhöhe im Modell geschätzt.'],
+    { depth: 0.9, seatHeight: 0.43, backHeight: 0.88, chaiseLength: 1.69, chaiseWidth: 0.82, armLeft: 0.21, armRight: 0, backDepth: 0.18, fabric: 'fabric_cord_salbei' }, 2.35, 0.9, 'Ecksofa Elmau L, Cord salbeigrün 235 × 169'),
+  rNeu('R12', 'Sara, Cord grün (661 €)',
+    'COLLECTION AB Sara: 236 × 163 cm, Cord grün, Schlaffunktion (116 × 190) und Bettkasten, Bonell-Federkern. Neu 660,79 €, Lieferung ca. 7 Wochen.',
+    ['Maße laut Shop: Breite 236, Tiefe 163 cm, Sitzfläche 190 × 76 cm, Armlehnen 23 cm, Rückenlehne 16 cm tief, Sitzhöhe 42 cm.', 'Laut Shop „gleichschenklig“ (Ecksofa, kein Récamiere) – der kurze Schenkel hat dann auch eine Lehne. Im Modell als Ottomane dargestellt; Seite vor dem Kauf prüfen.'],
+    { depth: 0.91, seatHeight: 0.42, backHeight: 0.85, chaiseLength: 1.63, chaiseWidth: 0.91, armLeft: 0.23, armRight: 0.23, backDepth: 0.16, fabric: 'fabric_cord_gruen' }, 2.36, 0.91, 'Ecksofa Sara, Cord grün 236 × 163'),
+  rNeu('R13', 'Genua, Cord grün (775 €)',
+    'Jockenhöfer Genua: 250 × 179 cm, Cord grün (100 % Polyester), große Lounge-/Schlaffläche 210 × 160, Ottomane links oder rechts montierbar, Nosagfederung. Neu 774,99 €, Lieferung ca. 6 Wochen.',
+    ['Maße laut Shop: Breite 250, Hauptelement 96 cm tief, Ottomane vorne 106 cm breit und 179 cm tief, Sitzhöhe 48 cm, Höhe 92 cm.', 'Mit 250 cm genau an der Grenze der rechten Wand (252 cm frei bis zum Türschwenk).'],
+    { depth: 0.96, seatHeight: 0.48, backHeight: 0.92, chaiseLength: 1.79, chaiseWidth: 1.06, armLeft: 0.2, armRight: 0, backDepth: 0.2, fabric: 'fabric_cord_gruen' }, 2.5, 0.96, 'Ecksofa Genua, Cord grün 250 × 179'),
+  rNeu('R14', 'Dein Sofa24 „Ecksofa Cord Berlin“, grün (649 €, vorrätig)',
+    'Neues Cord-Ecksofa dunkelgrün aus dem Berliner Outlet Dein Sofa24: 240 × 140 cm, Schlaffunktion 140 × 200, zwei Bettkästen, Federkern, Ottomane links oder rechts montierbar. 649 €, 1 Stück vorrätig, Selbstabholung oder Lieferung in Berlin ab 40 €.',
+    ['Maße laut Shop nur 240 × 140 cm – Tiefe Hauptteil, Ottomanenbreite und Armlehnen sind aus dem Foto geschätzt.', 'No-Name-Ware, Besichtigung nach Terminabsprache.'],
+    { depth: 0.9, seatHeight: 0.45, backHeight: 0.88, chaiseLength: 1.4, chaiseWidth: 0.85, armLeft: 0.2, armRight: 0, backDepth: 0.2, fabric: 'fabric_cord_gruen' }, 2.4, 0.9, 'Ecksofa Cord Berlin (Dein Sofa24) 240 × 140'),
+  rNeu('R15', 'Höffner Henna, Cord olivgrün (619 €)',
+    'Höffner Henna: 247 × 145 cm, grober Cord olivgrün, Schlaffunktion 130 × 200, Bettkasten, Ottomane seitenverkehrt montierbar. 619 € inkl. Versand, Lieferung bis zu 5 Werktage. In Berlin-Lichtenberg, Schöneberg und Pankstraße in anderer Variante zum Probesitzen ausgestellt.',
+    ['Maße laut Shop: Breite 247, Tiefe 145, Höhe 82, Sitzhöhe 40, Sitztiefe 52 cm, Sitzbreite je Teil 100 cm. Tiefe Hauptteil geschätzt.'],
+    { depth: 0.88, seatHeight: 0.4, backHeight: 0.82, chaiseLength: 1.45, chaiseWidth: 1.0, armLeft: 0.2, armRight: 0, backDepth: 0.2, fabric: 'fabric_olive' }, 2.47, 0.88, 'Ecksofa Henna (Höffner), Cord olivgrün 247 × 145'),
+];
+PRESETS.splice(PRESETS.findIndex((x) => x.id === 'R') + 1, 0, ...R_HAMMOCKS, R_U, R_KA, R_SENF, ...R_BUFFEL, R_RUDOW, ...R_NEU_CORD);
+
+/* ---------- T: R umgekehrt – Treppe gespiegelt, direkter Eingang ---------- */
+const T_STAIR_FRONT = 3.185; // Vorderkante der KALLAX-Wand (Raumseite)
+/** R mit gespiegelter KALLAX-Treppe: Podest links an der Wand, von der Tür geht es direkt ins Zimmer */
+function buildT(couch: (base: ItemState) => ItemState[] | ItemState, name: string, origin: string, opts: { dropFirstStep?: boolean } = {}): PlanState {
+  const base = PRESETS.find((x) => x.id === 'R')!.build();
+  const items: ItemState[] = [];
+  for (const it of base.items) {
+    const n = { ...it, params: { ...it.params } };
+    if (opts.dropFirstStep && it.type === 'kallax' && /1 × 1/.test(it.name)) continue;
+    switch (it.type) {
+      case 'kallax':
+        n.x = WALL_X - it.x;
+        if (n.params.handle === 'right') n.params.handle = 'left';
+        n.name = it.name.replace('(vor der Diele)', '(Podest an der linken Wand)');
+        break;
+      case 'couch': {
+        const c = couch(n);
+        items.push(...(Array.isArray(c) ? c : [c]));
+        continue;
+      }
+      case 'screen': n.x = WALL_X - 0.003; n.rot = ROT.W; break;
+      case 'crateShelf': n.x = WALL_X - it.x; n.z = 2.35; n.rot = ROT.W; break; // Abstand zur Bettsäule an der Diele
+      case 'mediaShelf': n.x = WALL_X - it.x; n.rot = ROT.E; n.params.consoleAt = 0; break;
+      case 'projector': n.x = WALL_X - it.x; n.rot = ROT.E; break;
+      case 'rug': n.x = WALL_X - it.x; break;
+      case 'streetBarrier':
+        // Garderobe an der Rückseite der 1 × 2- und 1 × 3-Stufe, gleich links neben der Diele
+        n.x = 1.80; n.params.height = 0.8; n.params.length = 1.3; // unter Bettrahmen und Kopfbändern (ab 147 cm)
+        n.name = 'Absperrgitter-Garderobe (Rückseite der Treppe, an der Diele)';
+        break;
+      case 'windowCurtain':
+        if (/vor Bett/.test(it.name)) { n.x = 0.77 + 1.4; n.name = 'Vorhang vor Bett & Netz (Öffnung am Podest links)'; }
+        break;
+    }
+    items.push(n);
+  }
+  return { ...base, name, origin, items };
+}
+/** Ecksofa an der linken Wand, Ottomane zur Treppe (von vorne gesehen links) */
+function tCouch(params: Params, w: number, d: number, label: string, zEnd = T_STAIR_FRONT - 0.005) {
+  return (c: ItemState): ItemState => ({
+    ...c,
+    x: d / 2 + 0.005, z: zEnd - w / 2, rot: ROT.E,
+    params: { ...c.params, shape: 'L', ...params, chaiseSide: 'left', width: w, depth: d },
+    name: label,
+  });
+}
+const T_COMMON = [
+  'Die KALLAX-Treppe ist gespiegelt: Das Podest (3 × 4 mit liegendem 1 × 3, Stufe 191) steht links an der Wand vor dem Kopfende, das 2 × 2 darauf an der linken Wand. Die Stufen steigen von rechts nach links: 1 × 1 quer davor (44), 1 × 2 (79), 1 × 3 (114), 1 × 4 (149), Podest (191). Vom Podest geht es links ins Bett.',
+  'Rechts neben der niedrigsten Stufe bleibt die Diele offen: Von der Tür geht man direkt ins Zimmer, nicht mehr durch den Tunnel unter dem Bett. Unter dem Bett bleibt die Ankleide (MULIG), erreichbar von der Diele aus.',
+  'Die Garderobe (Absperrgitter hochkant) hängt wie in R an der Rückseite der Treppe, jetzt an der 1 × 2- und 1 × 3-Stufe gleich links neben der Diele.',
+  'Bild und Obstkisten wechseln an die rechte Wand (Obstkisten 37 cm weiter zum Fenster, damit an der Bettsäule 80 cm Weg bleiben), Medienbrett und Beamer an die linke Wand über die Couch. Schreibtisch, Bett, Netz über der Tür und Vorhänge bleiben wie in R; der vordere Vorhang endet jetzt am 2 × 2 links.',
+  'Die Eingangstür hat ihr Band an der unteren Wand und stößt bei etwa 60° an den Bettrahmen (wie in R): Türstopper oder Puffer am Bettbalken vorsehen.',
+];
+// Hinter dem Schreibtisch bleiben 80 cm für den Stuhl: an der linken Wand ist ab z = 1,72 m Platz
+const T_WALL_LEN = T_STAIR_FRONT - 0.005 - 1.72;
+const T_VARIANTS: Preset[] = [
+  {
+    id: 'T', letter: 'T', name: 'R umgekehrt: Treppe links, direkter Eingang',
+    summary: 'Wie R, aber die KALLAX-Treppe ist gespiegelt: Podest links an der Wand, die Stufen steigen nach links. Rechts bleibt die Diele offen, man kommt von der Tür direkt ins Zimmer. Links neben der Treppe ein J-Ecksofa (Rücken 146 cm an der Wand, Récamiere 190 cm vor der Treppe), Bild an der rechten Wand.',
+    rationale: [...T_COMMON,
+      'Couch: J-Ecksofa an der linken Wand, Récamiere vor der Treppe (von vorne gesehen links). Die Wand ist zwischen Schreibtischstuhl (80 cm Bewegungsfläche) und Treppe nur 146 cm frei, deshalb liegt die Länge in der Récamiere: 190 cm, das reicht zum Liegen.',
+      'Die 1 × 1-Stufe bleibt; zwischen Récamiere und Stufe bleiben 5 cm.'],
+    build: () => buildT(tCouch({ depth: 0.88, seatHeight: 0.45, backHeight: 0.66, chaiseLength: 1.9, chaiseWidth: 0.9, fabric: 'fabric_moss', accent: 'fabric_rust' }, T_WALL_LEN, 0.88, 'J-Ecksofa 146 × 190 (moosgrün)'), 'T · R umgekehrt', 'T'),
+  },
+  {
+    id: 'T1', letter: 'T1', name: 'Récamiere als erste Stufe',
+    summary: 'Wie T, aber ohne 1 × 1-Stufe: Die Récamiere reicht 230 cm weit bis unter die 1 × 2-Stufe und ist selbst die erste Stufe (Sitz 45 cm → 79 cm). Liegefläche 230 cm, Cord senf.',
+    rationale: [...T_COMMON,
+      'Couch: J-Ecksofa mit langer Récamiere (230 cm) vor der Treppe. Die 1 × 1-Stufe entfällt, man steigt vom Sitz (45 cm) auf die 1 × 2-Stufe (79 cm).',
+      'Die Récamiere endet unter der 1 × 2-Stufe; daneben bleibt der Weg von der Diele ins Zimmer über 1 m breit.'],
+    build: () => buildT(tCouch({ depth: 0.95, seatHeight: 0.45, backHeight: 0.78, chaiseLength: 2.3, chaiseWidth: 0.95, arms: 'wide', fabric: 'fabric_mustard', accent: 'fabric_mustard' }, T_WALL_LEN, 0.95, 'J-Ecksofa 146 × 230, Breitcord senf'), 'T1 · Récamiere als erste Stufe', 'T1', { dropFirstStep: true }),
+  },
+];
+PRESETS.push(...T_VARIANTS);
+
+/* ---------- U: Büro unterm Hochbett, Riesencouch an der Fensterseite ---------- */
+const U_VARIANT: Preset = {
+  id: 'U', letter: 'U', name: 'Büro unterm Bett, Riesencouch',
+  summary: 'Treppe und Eingang wie T, aber der Schreibtisch steht unter dem Hochbett an der linken Wand. Von der Diele führt ein Gang unter dem Bett bis zum Tisch. Die ganze linke Wand vom Fenster bis zur Treppe gehört einer großen Eckcouch (248 cm, Récamiere 230 cm als erste Stufe).',
+  rationale: [
+    ...T_COMMON.filter((t) => !t.startsWith('Bild und Obstkisten')),
+    'Büro: Schreibtisch 140 × 75 cm unter dem Bett an der linken Wand, Blick zur Wand, Regal am Kopfende dahinter bleibt. Unter dem Bett sind 186 cm frei, Stehen am Tisch geht. Tageslicht gibt es dort kaum, dafür ist es der ruhigste Platz im Zimmer.',
+    'Gang: von der Diele unter dem Bett entlang zum Tisch, rund 1 m breit zwischen Garderobe (Rückseite der Treppe) und MULIG-Ankleide an der Rückwand. Die KALLAX-Fächer sind hinten offen: Router, Drucker und Ordner stehen in den Fächern am Gang, das Technikregal entfällt.',
+    'Couch: Die Fensterseite ist frei, deshalb eine große Eckcouch an der linken Wand, 208 cm bis zur Treppe, 100 cm tief. Sie beginnt 110 cm vor dem Fenster, damit man zum Öffnen noch vor das Fenster treten kann. Die Récamiere (230 × 105 cm) liegt vor der Treppe und ist die erste Stufe (Sitz 45 → 79 cm), die 1 × 1-Stufe entfällt.',
+    'Bild und Obstkisten an der rechten Wand, Medienbrett mit Beamer über der Couch wie in T. Die Fenstergardine geht bis zum Boden, weil kein Tisch mehr davor steht.',
+  ],
+  build: () => {
+    const plan = buildT(tCouch({ depth: 1.0, seatHeight: 0.44, backHeight: 0.85, chaiseLength: 2.3, chaiseWidth: 1.05, arms: 'custom', armLeft: 0, armRight: 0.22, backDepth: 0.2, fabric: 'fabric_cord_gruen', accent: 'fabric_mustard' }, T_STAIR_FRONT - 0.005 - 1.1, 1.0, 'Große Eckcouch 208 × 230, Cord grün'), 'U · Büro unterm Bett, Riesencouch', 'U', { dropFirstStep: true });
+    const items = plan.items.filter((i) => !['heavyShelf', 'desk', 'officeChair', 'deskLamp'].includes(i.type));
+    for (const it of items) {
+      if (it.type === 'clothesRack') { it.x = 1.62; it.z = 4.97; }
+      // Regal hinten unterm Bett weicht dem Schreibtisch
+      if (it.type === 'loftBed') it.params = { ...it.params, lowerBack: 'open' };
+      if (it.type === 'windowCurtain' && /über den Tisch/.test(it.name)) { it.params = { ...it.params, dropTo: 'floor' }; it.name = 'Gardine Fenster (bodenlang, nach rechts gerafft)'; }
+    }
+    items.push(
+      // 10 cm Abstand zur Wand: Monitore bleiben vor den Kopfbändern des Betts, Tisch lässt sich auf Stehhöhe fahren
+      I('desk', 34 + 37.5, 440, 'E', { width: 1.4, depth: 0.75, pc: 'deskRight' }, 'Schreibtisch unterm Bett (linke Wand)'),
+      I('deskLamp', 44, 502, 'E', { turn: 60, reach: 0.3, height: 0.55 }, 'Schreibtischlampe', 74),
+      I('officeChair', 145, 440, 'W'),
+    );
+    return { ...plan, items };
+  },
+};
+PRESETS.push(U_VARIANT);
+
+/* ---------- U1: wie U, mit U-Wohnlandschaft vom Fenster bis zur Treppe ---------- */
+const U1_VARIANT: Preset = {
+  id: 'U1', letter: 'U1', name: 'Büro unterm Bett, U-Wohnlandschaft',
+  summary: 'Wie U (Bett und Treppe an der Wand, Büro unterm Bett), aber mit einer U-Wohnlandschaft über die ganze linke Wand vom Fenster bis zur Treppe: 315 cm breit, Récamieren 160 cm (Treppe) und 150 cm (Fenster), dazwischen 139 cm Sitzfläche.',
+  rationale: [
+    ...U_VARIANT.rationale.filter((t) => !t.startsWith('Couch:') && !t.startsWith('Die Garderobe') && !t.startsWith('Gang:')),
+    'Gang: von der Diele unter dem Bett zum Tisch, ohne Garderobe und Ankleide. Die Absperrgitter-Garderobe entfällt, Jacken hängen am Kleiderständer neben der Balkontür.',
+    'Couch: U-Wohnlandschaft in handelsüblichen Proportionen (z. B. 289–320 cm breit, Récamieren 140–165 cm tief und ca. 90 cm breit, Sitztiefe 55–62 cm): 315 cm von der Fensterwand bis zur Treppe, Rücken 80 cm hoch (unter der Fensterbrüstung von 85 cm). Récamiere vor der Treppe 160 × 88 cm, Récamiere unter dem Fenster 150 × 88 cm, dazwischen 139 cm Sitzfläche mit Blick zum Bild. Die 1 × 1-Stufe bleibt vor der Treppe.',
+    'Fenster: Die unteren Flügel öffnet man über die Récamiere hinweg (sie liegt unter der Brüstung). Die Balkontür bleibt frei (Récamiere endet 37 cm vor ihrem Schwenkbereich). Die Gardine endet über der Récamiere.',
+    'Bei offener Tür (gestoppt bei 60°) bleibt der Weg ins Zimmer gut 80 cm breit; in den Gang zum Schreibtisch kommt man um die Türkante herum mit ca. 60 cm, mit geschlossener Tür 110 cm.',
+    'Kleiderständer (MULIG, 70 cm, 135 cm hoch) an der rechten Wand neben der Balkontür statt unter dem Bett: Unter dem Bett bleibt nur das Studio. Das Bild rückt dafür 17 cm Richtung Treppe.',
+    'Fenster: Mit der Récamiere unter dem Fenster kommt man leichter ans Oberlicht.',
+  ],
+  build: () => {
+    const plan = U_VARIANT.build();
+    // Die U-Couch reicht nur 160 cm in den Raum: die 1 × 1-Stufe kommt zurück (wie in T)
+    const step = buildT((c) => c, '', '').items.find((i) => i.type === 'kallax' && /1 × 1/.test(i.name));
+    if (step) plan.items.push(step);
+    // Absperrgitter-Garderobe raus: der Gang unter dem Bett gehört ganz dem Studio
+    plan.items = plan.items.filter((i) => i.type !== 'streetBarrier');
+    // Couch von der Fensterwand bis zur Treppe
+    const zEnd = T_STAIR_FRONT - 0.005, zStart = 0.03, w = zEnd - zStart;
+    const items = plan.items.map((it) => {
+      const n = { ...it, params: { ...it.params } };
+      if (it.type === 'windowCurtain' && /Gardine Fenster/.test(it.name)) { n.params.dropTo = 'custom'; n.params.bottomHeight = 0.88; n.name = 'Gardine Fenster (bis zur Fensterbank, nach rechts gerafft)'; }
+      // Kleiderständer raus aus dem Studio: rechte Wand zwischen Balkontür-Schwenk und Bild; das Bild rückt 17 cm zur Treppe
+      if (it.type === 'clothesRack') { n.x = WALL_X - 0.235; n.z = 0.70 + 0.35; n.rot = ROT.W; n.params.width = 0.7; n.params.height = 1.35; n.name = 'IKEA MULIG 70 cm (rechte Wand neben der Balkontür)'; }
+      if (it.type === 'screen' || it.type === 'projector') n.z = it.z + 0.165;
+      if (it.type === 'couch') {
+        n.x = 0.475; n.z = zEnd - w / 2;
+        n.params = { ...n.params, shape: 'U', width: w, depth: 0.95, seatHeight: 0.44, backHeight: 0.8, backDepth: 0.2, chaiseLength: 1.6, chaiseLength2: 1.5, chaiseWidth: 0.88, chaiseSide: 'left', arms: 'custom', armLeft: 0, armRight: 0 };
+        n.name = `U-Wohnlandschaft ${Math.round(w * 100)} × 160 / 150, Cord grün`;
+      }
+      return n;
+    });
+    return { ...plan, name: 'U1 · Büro unterm Bett, U-Wohnlandschaft', origin: 'U1', items };
+  },
+};
+PRESETS.push(U1_VARIANT);
+
+/* ---------- V: wie T, unter dem Bett eine begehbare Ankleide ---------- */
+const V_VARIANT: Preset = {
+  id: 'V', letter: 'V', name: 'Begehbare Ankleide unterm Bett',
+  summary: 'Treppe und Eingang wie T, Schreibtisch am Fenster. Unter dem Bett eine begehbare Ankleide: von der Diele ein Gang an einer 136-cm-Kleiderstange an der Rückwand entlang, gegenüber die offenen KALLAX-Rückseiten als Schuh- und Wäschefächer, am Kopfende Regalböden für Gefaltetes.',
+  rationale: [
+    ...T_COMMON,
+    'Ankleide (Idee aus den Varianten I und L): Kleiderstange 136 cm breit, 145 cm hoch, an der Rückwand unter dem Bett (unter den Kopfbändern ab 149 cm), daneben am Kopfende das Bettregal (50 cm) und an der Wand die vier Regalböden (38, 80, 122, 162 cm) für Gefaltetes. Gegenüber die hinten offenen KALLAX-Fächer der Treppe für Schuhe, Taschen und Wäsche.',
+    'Gang zwischen Stange und Garderobe rund 1 m breit, mit Lichtleiste unter dem Bett. Zugang von der Diele; bei offener Tür (gestoppt bei 60°) bleiben ca. 60 cm um die Türkante herum.',
+    'Couch: J-Ecksofa wie T an der linken Wand (Rücken 146 cm, Récamiere 190 cm), Schreibtisch mit Tageslicht am Fenster.',
+  ],
+  build: () => {
+    const plan = PRESETS.find((x) => x.id === 'T')!.build();
+    const items = plan.items.map((it) => {
+      if (it.type !== 'clothesRack') return it;
+      // lange Kleiderstange an der Rückwand, neben dem Bettregal am Kopfende
+      return { ...it, x: 1.535, z: 4.95, params: { ...it.params, width: 1.36, height: 1.45 }, name: 'Kleiderstange 136 cm (Ankleide unterm Bett)' };
+    });
+    return { ...plan, name: 'V · Begehbare Ankleide unterm Bett', origin: 'V', items };
+  },
+};
+PRESETS.push(V_VARIANT);
 
 export function getPreset(id: string) {
   return PRESETS.find((p) => p.id === id);

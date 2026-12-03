@@ -2,8 +2,8 @@ import type { FurnitureType, Settings } from '../core/types';
 import type { Planner } from '../scene/Planner';
 import { LIBRARY_ORDER, UNIVERSAL_LIBRARY, getDef } from '../furniture/registry';
 import { DEFAULT_ROOM, ROOM_ASSUMPTIONS, cloneRoomConfig, type RoomConfig } from '../config/room';
-import { PRESETS } from '../layouts/presets';
-import { dayLabel, dayToISO, fmtHour, isoToDay } from '../render/sun';
+import { dayLabel, dayToISO, fmtHour, isoToDay, nowInZone, zoneFromLongitude, zoneLabel, zoneOf, type DstRule } from '../render/sun';
+import { COMPASS, CUSTOM_REGION, DEFAULT_REGION, DST_OPTIONS, REGIONS, UTC_OFFSETS, regionById } from '../config/regions';
 import { lightCategory } from '../scene/Planner';
 import { LIGHT_SCENES, type LightScene } from '../scene/LightFx';
 import { clear, h, icon, parseNum } from './dom';
@@ -144,14 +144,8 @@ export class LeftPanel {
       h('button', { class: 'btn primary', onclick: () => this.openSave() }, icon(I.save), 'Aktuellen Stand speichern'),
       h('button', { class: 'btn', onclick: () => this.openCompare() }, icon(I.columns), 'Vergleichen'),
     ));
-    const cards = PRESETS.map((pr) => h('div', { class: `variant ${cur === pr.id ? 'active' : ''}` },
-      h('div', { class: 'v-head' }, h('span', { class: 'v-letter' }, pr.letter), h('b', null, pr.name), h('button', { class: 'btn small', onclick: () => this.p.loadPreset(pr.id) }, 'Laden')),
-      h('p', { class: 'small' }, pr.summary),
-      h('details', null, h('summary', { class: 'small muted' }, 'Begründung'), h('ul', { class: 'small' }, ...pr.rationale.map((r) => h('li', null, r)))),
-    ));
-    if (!this.p.isCustomProject) this.body.append(section('Einrichtungskonzepte', cards));
     const saved = this.p.variants;
-    this.body.append(section('Gespeicherte Varianten', saved.length ? saved.map((v) => h('div', { class: `variant saved ${cur === v.id ? 'active' : ''}` },
+    this.body.append(section('Varianten', saved.length ? saved.map((v) => h('div', { class: `variant saved ${cur === v.id ? 'active' : ''}` },
       h('div', { class: 'v-head' },
         h('b', null, v.name),
         h('button', { class: 'btn small', onclick: () => this.p.loadVariant(v.id) }, 'Laden'),
@@ -175,7 +169,7 @@ export class LeftPanel {
         ),
         h('button', { class: 'btn primary', onclick: this.editProjectRoom }, 'Raum bearbeiten'),
         selectField('Boden', p.roomConfig.floor.finish, [
-          { value: 'oak', label: 'Dielen geölt' }, { value: 'paintedRed', label: 'Dielen rot lackiert' },
+          { value: 'oak', label: 'Dielen geölt' }, { value: 'paintedRed', label: 'Dielen rotbraun lackiert' },
         ], (v) => update({ floor: { finish: v as RoomConfig['floor']['finish'], wear: 0 } })),
       ]));
       if (p.room.openings.length) this.body.append(section('Fenster & Türen', [
@@ -183,17 +177,7 @@ export class LeftPanel {
         p.room.openings.some((op) => op.id === 'entryDoor') ? toggleField('Türen öffnen', p.settings.openEntryDoor, (v) => p.setSettings({ openEntryDoor: v })) : null,
         toggleField('Öffnungsbereiche anzeigen', p.settings.showSwingZones, (v) => p.setSettings({ showSwingZones: v })),
       ]));
-      this.body.append(section('Sonnenstand', [
-        numberField('Ausrichtung obere Wand', p.roomConfig.orientation.balconyAzimuth, 'deg', {
-          min: 0, max: 359.9, step: 0.1, onChange: (v) => update({ orientation: { ...p.roomConfig.orientation, balconyAzimuth: v } }),
-        }),
-        numberField('Breitengrad', p.roomConfig.orientation.latitude, 'deg', {
-          min: -89, max: 89, step: 0.1, onChange: (v) => update({ orientation: { ...p.roomConfig.orientation, latitude: v } }),
-        }),
-        numberField('Längengrad', p.roomConfig.orientation.longitude ?? 10, 'deg', {
-          min: -180, max: 180, step: 0.1, onChange: (v) => update({ orientation: { ...p.roomConfig.orientation, longitude: v } }),
-        }),
-      ], { open: false }));
+      this.body.append(this.locationSection(update));
       return;
     }
     const cfg = cloneRoomConfig(p.roomConfig);
@@ -231,7 +215,7 @@ export class LeftPanel {
       h('p', { class: 'muted small' }, 'Ursprung oben links an der Balkonseite. x nach rechts, y nach unten. Rechts die resultierende Wandlänge zum nächsten Punkt.'),
       h('div', { class: 'poly-row head' }, h('span'), h('span', { class: 'muted small' }, 'x'), h('span', { class: 'muted small' }, 'y'), h('span', { class: 'muted small' }, 'Wand')),
       pts,
-      selectField('Boden', cfg.floor.finish, [{ value: 'paintedRed', label: 'Dielen rot lackiert (abgenutzt)' }, { value: 'oak', label: 'Dielen geölt' }], (v) => set((c) => { c.floor.finish = v as RoomConfig['floor']['finish']; })),
+      selectField('Boden', cfg.floor.finish, [{ value: 'paintedRed', label: 'Dielen rotbraun lackiert (abgenutzt)' }, { value: 'oak', label: 'Dielen geölt' }], (v) => set((c) => { c.floor.finish = v as RoomConfig['floor']['finish']; })),
       numberField('Lack abgeblättert (0–1)', cfg.floor.wear, '', { min: 0, max: 1, step: 0.05, slider: true, onChange: (v) => set((c) => { c.floor.wear = v; }) }),
       cmField('Deckenhöhe', (c) => c.ceilingHeight, (c, v) => { c.ceilingHeight = v; }, { min: 2, max: 4 }),
       h('div', { class: 'grid2' },
@@ -297,12 +281,12 @@ export class LeftPanel {
       toggleField('Balkon über die ganze Breite', cfg.balcony.fullWidth, (v) => set((c) => { c.balcony.fullWidth = v; })),
       h('div', { class: 'cat' }, 'Eingangstür (in der Schräge)'),
       h('div', { class: 'grid2' },
-        cmField('Breite', (c) => c.entryDoor.width, (c, v) => { c.entryDoor.width = v; }, { min: 0.6, max: 1.2, assumption: true }),
+        cmField('Breite', (c) => c.entryDoor.width, (c, v) => { c.entryDoor.width = v; c.entryDoor.widthMeasured = true; }, { min: 0.6, max: 1.2 }),
         cmField('Höhe', (c) => c.entryDoor.height, (c, v) => { c.entryDoor.height = v; }, { min: 1.8, max: 2.6, assumption: true }),
         numberField('Öffnungswinkel', ed.openAngle, 'deg', { min: 30, max: 175, step: 5, onChange: (v) => set((c) => { c.entryDoor.openAngle = v; }) }),
         cmField('Versatz vom Rand', (c) => c.entryDoor.offset ?? Math.round(((room.segments[c.entryDoor.segment]?.length ?? 1) * 100 - c.entryDoor.width) / 2 * 10) / 10, (c, v) => { c.entryDoor.offset = v; }, { min: 0, max: 1.4, assumption: true, hint: 'vom oberen Ende der Schräge' }),
       ),
-      selectField('Türband', ed.hinge, [{ value: 'start', label: 'An der rechten Wand' }, { value: 'end', label: 'An der unteren Wand' }], (v) => set((c) => { c.entryDoor.hinge = v as 'start' | 'end'; }), { assumption: true }),
+      selectField('Türband', ed.hinge, [{ value: 'start', label: 'An der rechten Wand' }, { value: 'end', label: 'An der unteren Wand' }], (v) => set((c) => { c.entryDoor.hinge = v as 'start' | 'end'; c.entryDoor.hingeMeasured = true; })),
       h('button', { class: 'btn small', onclick: () => set((c) => { c.entryDoor.offset = null; }) }, 'Tür mittig setzen'),
     ]));
 
@@ -338,6 +322,38 @@ export class LeftPanel {
     this.body.append(section('Annahmen', [h('ul', { class: 'small assumptions' }, ...ROOM_ASSUMPTIONS.map((a) => h('li', null, a)))], { open: false }));
   }
 
+  /** Standort & Ausrichtung für eigene Projekte: alles freiwillig, Standard Mitteleuropa */
+  private locationSection(update: (patch: Partial<RoomConfig>) => void) {
+    const o = this.p.roomConfig.orientation;
+    const setO = (patch: Partial<RoomConfig['orientation']>) => update({ orientation: { ...this.p.roomConfig.orientation, ...patch } });
+    const regionId = o.region ?? (o.latitude === 50 && (o.longitude ?? 10) === 10 ? DEFAULT_REGION : CUSTOM_REGION);
+    const custom = regionId === CUSTOM_REGION;
+    const zone = zoneOf(o);
+    const exact = COMPASS.find((c) => Math.abs(c.deg - o.balconyAzimuth) < 0.05);
+    const offsets = UTC_OFFSETS.includes(zone.utcOffset) ? UTC_OFFSETS : [...UTC_OFFSETS, zone.utcOffset].sort((x, y) => x - y);
+    return section('Standort & Ausrichtung (optional)', [
+      h('p', { class: 'muted small' }, 'Nur für den Sonnenstand. Ohne Angabe rechnet der Planer mit Mitteleuropa. Eine ungefähre Region reicht, die Angaben bleiben in deinem Browser.'),
+      selectField('Region', regionId, [
+        ...REGIONS.map((r) => ({ value: r.id, label: r.label })),
+        { value: CUSTOM_REGION, label: 'Eigene Koordinaten …' },
+      ], (v) => {
+        const r = regionById(v);
+        if (r) setO({ region: r.id, latitude: r.lat, longitude: r.lon, utcOffset: r.utcOffset, dst: r.dst });
+        else setO({ region: CUSTOM_REGION });
+      }),
+      custom ? numberField('Breitengrad', o.latitude, 'deg', { min: -89, max: 89, step: 0.1, onChange: (v) => setO({ latitude: v }) }) : null,
+      custom ? numberField('Längengrad', o.longitude ?? 10, 'deg', { min: -180, max: 180, step: 0.1, onChange: (v) => setO({ longitude: v }) }) : null,
+      custom ? selectField('Zeitzone', String(zone.utcOffset), offsets.map((x) => ({ value: String(x), label: zoneLabel({ utcOffset: x, dst: 'none' }, x) })), (v) => setO({ utcOffset: Number(v) })) : null,
+      custom ? selectField('Sommerzeit', zone.dst, DST_OPTIONS, (v) => setO({ dst: v as DstRule })) : null,
+      custom ? h('button', { class: 'btn small', onclick: () => setO(zoneFromLongitude(o.longitude ?? 10)) }, 'Zeitzone aus dem Längengrad schätzen') : null,
+      selectField('Obere Wand zeigt nach', exact ? String(exact.deg) : 'exact', [
+        ...COMPASS.map((c) => ({ value: String(c.deg), label: c.label })),
+        ...(exact ? [] : [{ value: 'exact', label: `${o.balconyAzimuth.toLocaleString('de-DE')}° (eigener Winkel)` }]),
+      ], (v) => { if (v !== 'exact') setO({ balconyAzimuth: Number(v) }); }, { hint: 'Richtung, in die man durch die obere Wand nach draußen schaut' }),
+      numberField('Genauer Winkel', o.balconyAzimuth, 'deg', { min: 0, max: 359.9, step: 0.1, hint: '0° = Norden, 90° = Osten', onChange: (v) => setO({ balconyAzimuth: v }) }),
+    ], { open: false });
+  }
+
   // --- Tageslicht: Uhrzeit, Datum, Sonnenstand, Verschattung, Zeitraffer ---
   private daylightSection() {
     const p = this.p;
@@ -358,7 +374,7 @@ export class LeftPanel {
     const refresh = () => {
       const st = p.settings;
       const si = p.viewport.sunInfo;
-      const zone = si.tz === 2 ? 'MESZ' : 'MEZ';
+      const zone = zoneLabel(zoneOf(p.roomConfig.orientation), si.tz);
       clock.textContent = `${fmtHour(st.hour)} ${zone} · ${dayLabel(st.dayOfYear)} ${st.year}`;
       if (document.activeElement !== slider) slider.value = String(Math.round(st.hour * 60));
       playBtn.textContent = p.timelapsePlaying ? '❚❚ Pause' : '▶ Tageslauf abspielen';
@@ -395,7 +411,7 @@ export class LeftPanel {
       h('div', { class: 'field' }, h('label', { class: 'field-label' }, 'Datum'), date),
       h('div', { class: 'row-btns' },
         jump('Aufgang', si.rise), jump('Mittag', si.noon), jump('Untergang', si.set), jump('Nacht', 23),
-        h('button', { class: 'btn small', onclick: () => { const n = new Date(); const y = n.getFullYear(); go({ year: y, dayOfYear: isoToDay(`${y}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`, y), hour: n.getHours() + n.getMinutes() / 60 }); } }, 'Jetzt'),
+        h('button', { class: 'btn small', onclick: () => go(nowInZone(zoneOf(p.roomConfig.orientation))) }, 'Jetzt'),
       ),
       h('div', { class: 'variant-chips' },
         preset('Sommermorgen', 6, 21, 7.5), preset('Sommerabend', 6, 21, 20.75), preset('Herbstnachmittag', 10, 15, 16),
@@ -406,7 +422,7 @@ export class LeftPanel {
       selectField('Zeitraffer: 24 Stunden in', String(s.timelapseSeconds), speeds.map(([v, l]) => ({ value: v, label: l })), (v) => p.setSettings({ timelapseSeconds: Number(v) })),
       toggleField('Zeitraffer in Schleife', s.timelapseLoop, (v) => p.setSettings({ timelapseLoop: v })),
       h('p', { class: 'muted small' }, p.isCustomProject
-        ? 'Ausrichtung und Koordinaten stellst du im Bereich Raum ein. Die Simulation verwendet mitteleuropäische Zeit.'
+        ? 'Region, Zeitzone und Ausrichtung stellst du optional im Bereich Raum ein. Ohne Angabe gilt Mitteleuropa (MEZ/MESZ).'
         : 'Sonnenstand nach NOAA für 52,4527° N / 13,5251° O, Ortszeit mit automatischer Sommerzeit. Gebäude, Balkondach und Seitenwände verschatten die Fenster.'),
     ]);
   }
@@ -417,25 +433,33 @@ export class LeftPanel {
     const p = this.p;
     const s = p.settings;
     this.body.append(this.daylightSection());
-    const scenes = (Object.keys(LIGHT_SCENES) as LightScene[]).map((k) => h('button', {
+    const lg = s.lightGroups;
+    const grp = (k: keyof Settings['lightGroups'], label: string) => toggleField(label, lg[k], (v) => p.setSettings({ lightGroups: { ...p.settings.lightGroups, [k]: v } }));
+    const ctx = p.ctx;
+    const glows = (i: (typeof p.plan.items)[number]) => (getDef(i.type).lights?.(i.params, ctx) ?? []).length > 0;
+    const count = (cat: string) => p.plan.items.filter((i) => i.visible && lightCategory(i.type) === cat && glows(i)).length;
+    // Nur Gruppen und Szenen zeigen, für die es Leuchten im Plan gibt
+    const grpIf = (k: keyof Settings['lightGroups'], label: string, cat: string) => { const n = count(cat); return n ? grp(k, `${label} (${n})`) : null; };
+    const hasWarning = p.plan.items.some((i) => i.visible && lightCategory(i.type) === 'tunnel' && glows(i));
+    const hasScreen = p.plan.items.some((i) => i.visible && (i.type === 'screen' || i.type === 'projector'));
+    const anyLight = p.plan.items.some((i) => i.visible && glows(i));
+    const scenes = (Object.keys(LIGHT_SCENES) as LightScene[]).filter((k) => (k !== 'party' || hasWarning || s.lightScene === 'party') && (k !== 'cinema' || hasScreen || s.lightScene === 'cinema')).map((k) => h('button', {
       class: `chip ${s.artificialLight && s.lightScene === k ? 'on' : ''}`,
       title: LIGHT_SCENES[k].desc,
       onclick: () => { p.setSettings({ lightScene: k, artificialLight: true, cinema: k === 'cinema' }); this.render(); },
     }, LIGHT_SCENES[k].label));
-    const lg = s.lightGroups;
-    const grp = (k: keyof Settings['lightGroups'], label: string) => toggleField(label, lg[k], (v) => p.setSettings({ lightGroups: { ...p.settings.lightGroups, [k]: v } }));
-    const count = (cat: string) => p.plan.items.filter((i) => i.visible && lightCategory(i.type) === cat && (i.type !== 'loftBed' || i.params.fairyLights !== 'none')).length;
     this.body.append(section('Kunstlicht', [
       toggleField('Kunstlicht an', s.artificialLight, (v) => { p.setSettings({ artificialLight: v, ...(v ? {} : { cinema: false }) }); this.render(); }),
       h('div', { class: 'variant-chips' }, ...scenes),
       h('p', { class: 'muted small' }, s.artificialLight ? LIGHT_SCENES[s.lightScene ?? 'standard'].desc : 'Kunstlicht ist aus. Ein Lichtmodus schaltet es ein – die Uhrzeit bleibt, Modi lassen sich mit jeder Tageszeit kombinieren.'),
-      grp('fairy', `Lichterketten (${count('fairy')})`),
-      grp('led', `LED-Streifen (${count('led')})`),
-      grp('tunnel', `Baustellenlampen / Lichttunnel (${count('tunnel')})`),
-      grp('chandelier', `Kronleuchter (${count('chandelier')})`),
-      grp('desk', `Schreibtischlampe (${count('desk')})`),
-      grp('lamps', `Decken- & Stehleuchten, Terminal (${count('lamps')})`),
-      toggleField('Kinomodus (Leinwand an, Leuchten gedimmt, Kronleuchter aus)', s.cinema, (v) => p.setSettings({ cinema: v })),
+      grpIf('fairy', 'Lichterketten', 'fairy'),
+      grpIf('led', 'LED-Streifen', 'led'),
+      grpIf('tunnel', 'Warn- und Baustellenleuchten', 'tunnel'),
+      grpIf('chandelier', 'Kronleuchter', 'chandelier'),
+      grpIf('desk', 'Schreibtischlampen', 'desk'),
+      grpIf('lamps', 'Steh- und Deckenleuchten', 'lamps'),
+      anyLight ? null : h('p', { class: 'muted small' }, 'Noch keine Leuchten im Plan. Steh- und Schreibtischleuchten findest du im Katalog unter „Licht & Deko“.'),
+      hasScreen || s.cinema ? toggleField('Kinomodus (Leinwand an, Leuchten gedimmt)', s.cinema, (v) => p.setSettings({ cinema: v })) : null,
     ]));
     this.body.append(section('Darstellung', [
       toggleField('Weiche Schatten', s.shadows, (v) => p.setSettings({ shadows: v })),

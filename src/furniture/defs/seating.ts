@@ -14,9 +14,21 @@ export const FABRICS = [
   { value: 'fabric_olive', label: 'Leinen oliv' },
   { value: 'fabric_rust', label: 'Cord rost' },
   { value: 'fabric_mustard', label: 'Breitcord senf' },
+  { value: 'fabric_cord_salbei', label: 'Cord salbeigrün' },
+  { value: 'fabric_cord_gruen', label: 'Cord grün' },
   { value: 'fabric_microfaser_anthrazit', label: 'Mikrofaser anthrazit' },
   { value: 'fabric_charcoal', label: 'Bouclé anthrazit' },
 ];
+
+/** Anzahl Sitz- bzw. Rückenkissen: feste Kissenbreite, die Anzahl wächst mit der Sitzfläche */
+export function couchCushions(span: number, p: Params) {
+  return Math.max(1, Math.round(span / num(p, 'cushionWidth', 0.78)));
+}
+
+/** Sitzplätze für Personen (ca. 62 cm je Platz), wie in den Sichtachsen */
+export function couchSeats(g: ReturnType<typeof couchGeometry>) {
+  return Math.max(1, Math.floor((g.seatX1 - g.seatX0) / 0.62));
+}
 
 export function couchGeometry(p: Params) {
   const W = num(p, 'width'), D = num(p, 'depth');
@@ -28,15 +40,19 @@ export function couchGeometry(p: Params) {
   const cl = Math.max(num(p, 'chaiseLength'), D + 0.2);
   const arm = str(p, 'arms');
   const armW = arm === 'wide' ? 0.24 : arm === 'slim' ? 0.13 : 0;
+  // Eigene Maße: Armlehne links/rechts getrennt (z. B. 17 / 11 cm)
+  const armL = arm === 'custom' ? num(p, 'armLeft', 0.17) : armW;
+  const armR = arm === 'custom' ? num(p, 'armRight', 0.17) : armW;
+  const backD = num(p, 'backDepth', 0.2);
   const chaiseX0 = cs > 0 ? W / 2 - cw : -W / 2;
   const chaiseX1 = cs > 0 ? W / 2 : -W / 2 + cw;
   // Alle Ottomanen: L = eine (Seite cs), U = beide Seiten
   const cl2 = Math.max(num(p, 'chaiseLength2', cl), D + 0.2);
   const chaises = !L ? [] : (U ? [-1, 1] : [cs]).map((side) => ({ side, cl: side === cs ? cl : cl2, x0: side > 0 ? W / 2 - cw : -W / 2, x1: side > 0 ? W / 2 : -W / 2 + cw }));
   // Sitzbereich zwischen den Ottomanen
-  let seatX0 = -W / 2 + armW, seatX1 = W / 2 - armW;
+  let seatX0 = -W / 2 + armL, seatX1 = W / 2 - armR;
   for (const c of chaises) { if (c.side > 0) seatX1 = c.x0; else seatX0 = c.x1; }
-  return { W, D, L, U, cs, cw, cl, armW, chaiseX0, chaiseX1, chaises, seatX0, seatX1 };
+  return { W, D, L, U, cs, cw, cl, armW, armL, armR, backD, chaiseX0, chaiseX1, chaises, seatX0, seatX1 };
 }
 
 export const couch: FurnitureDef = {
@@ -66,13 +82,18 @@ export const couch: FurnitureDef = {
     { key: 'seatHeight', label: 'Sitzhöhe', type: 'number', unit: 'cm', min: 0.3, max: 0.5, step: 0.01, default: 0.4, group: 'Maße' },
     { key: 'backHeight', label: 'Rückenhöhe', type: 'number', unit: 'cm', min: 0.55, max: 0.95, step: 0.01, default: 0.72, group: 'Maße' },
     {
+      showIf: (p) => str(p, 'shape') === 'L',
       key: 'chaiseSide', label: 'Ottomane', type: 'select', default: 'right', group: 'Form',
       options: [{ value: 'left', label: 'Links (von vorne gesehen)' }, { value: 'right', label: 'Rechts (von vorne gesehen)' }],
     },
-    { key: 'chaiseLength', label: 'Ottomane Länge', type: 'number', unit: 'cm', min: 1.2, max: 2.4, step: 0.01, default: 1.6, group: 'Form' },
-    { key: 'chaiseLength2', label: 'Zweite Ottomane Länge (U)', type: 'number', unit: 'cm', min: 1.0, max: 2.1, step: 0.01, default: 1.6, group: 'Form', hint: 'Nur bei U-Form: Länge der Ottomane auf der anderen Seite' },
-    { key: 'chaiseWidth', label: 'Ottomane Breite', type: 'number', unit: 'cm', min: 0.7, max: 1.5, step: 0.01, default: 0.95, group: 'Form' },
-    { key: 'arms', label: 'Armlehnen', type: 'select', default: 'slim', group: 'Form', options: [{ value: 'none', label: 'Keine' }, { value: 'slim', label: 'Schmal' }, { value: 'wide', label: 'Breit' }] },
+    { showIf: (p) => str(p, 'shape') !== 'straight', key: 'chaiseLength', label: 'Ottomane Länge', type: 'number', unit: 'cm', min: 1.2, max: 2.4, step: 0.01, default: 1.6, group: 'Form' },
+    { showIf: (p) => str(p, 'shape') === 'U', key: 'chaiseLength2', label: 'Zweite Ottomane Länge (U)', type: 'number', unit: 'cm', min: 1.0, max: 2.1, step: 0.01, default: 1.6, group: 'Form', hint: 'Nur bei U-Form: Länge der Ottomane auf der anderen Seite' },
+    { showIf: (p) => str(p, 'shape') !== 'straight', key: 'chaiseWidth', label: 'Ottomane Breite', type: 'number', unit: 'cm', min: 0.7, max: 1.5, step: 0.01, default: 0.95, group: 'Form' },
+    { key: 'arms', label: 'Armlehnen', type: 'select', default: 'slim', group: 'Form', options: [{ value: 'none', label: 'Keine' }, { value: 'slim', label: 'Schmal' }, { value: 'wide', label: 'Breit' }, { value: 'custom', label: 'Eigene Maße' }] },
+    { key: 'armLeft', label: 'Armlehne links', type: 'number', unit: 'cm', min: 0, max: 0.35, step: 0.01, default: 0.17, group: 'Form', showIf: (p) => str(p, 'arms') === 'custom' },
+    { key: 'armRight', label: 'Armlehne rechts', type: 'number', unit: 'cm', min: 0, max: 0.35, step: 0.01, default: 0.17, group: 'Form', showIf: (p) => str(p, 'arms') === 'custom' },
+    { key: 'backDepth', label: 'Rückenlehne Tiefe', type: 'number', unit: 'cm', min: 0.12, max: 0.35, step: 0.01, default: 0.2, group: 'Maße' },
+    { key: 'cushionWidth', label: 'Sitzkissen-Breite (Ziel)', type: 'number', unit: 'cm', min: 0.5, max: 1.2, step: 0.01, default: 0.78, group: 'Maße', hint: 'Wird die Couch länger, kommen Kissen dazu, statt dass sie breiter werden' },
     { key: 'fabric', label: 'Stoff', type: 'select', default: 'fabric_boucle', group: 'Material', options: FABRICS },
     {
       key: 'accent', label: 'Kissen', type: 'select', default: 'fabric_rust', group: 'Material',
@@ -80,15 +101,22 @@ export const couch: FurnitureDef = {
     },
   ],
 
+  summary(p) {
+    const g = couchGeometry(p);
+    const cm = (m: number) => `${Math.round(m * 100)} cm`;
+    const seat = g.seatX1 - g.seatX0, n = couchCushions(seat, p);
+    const lines = [`Sitzfläche ${cm(seat)} · ${n} Kissen à ${cm(seat / n)} · ${couchSeats(g)} Sitzplätze`];
+    if (g.chaises.length) lines.push(`Ottomane ${g.chaises.map((c) => `${cm(c.cl)} × ${cm(c.x1 - c.x0)}`).join(' und ')} (bleibt beim Verlängern gleich)`);
+    return lines;
+  },
   build(p, b) {
     const g = couchGeometry(p);
-    const { W, D, L, armW } = g;
+    const { W, D, L, armL, armR, backD } = g;
     const sh = num(p, 'seatHeight'), bh = num(p, 'backHeight');
     const fab = str(p, 'fabric', 'fabric_boucle');
     const hw = W / 2, hd = D / 2;
     const base = 0.04; // zurückgesetzter Sockel
     const cushionH = 0.15;
-    const backD = 0.2;
 
     // Kollision (bewusst einfach und konservativ)
     b.collider([-hw, 0, -hd], [hw, sh, hd], 'Sitzfläche');
@@ -107,9 +135,11 @@ export const couch: FurnitureDef = {
     // Armlehnen
     const armH = sh + 0.17;
     const armSides: number[] = [];
-    if (armW > 0) {
-      armSides.push(-1, 1);
+    {
+      if (armL > 0) armSides.push(-1);
+      if (armR > 0) armSides.push(1);
       for (const s of armSides) {
+        const armW = s < 0 ? armL : armR;
         const x0 = s < 0 ? -hw : hw - armW;
         const ch = g.chaises.find((c) => c.side === s); const zEnd = ch ? -hd + ch.cl : hd;
         b.box([x0, base, -hd], [x0 + armW, armH, zEnd], fab, { collide: false, radius: 0.06, segments: 4 });
@@ -118,27 +148,27 @@ export const couch: FurnitureDef = {
     }
 
     // Sitzkissen Hauptteil
-    const innerX0 = -hw + (armW > 0 ? armW : 0);
-    const innerX1 = hw - (armW > 0 ? armW : 0);
+    const innerX0 = -hw + armL;
+    const innerX1 = hw - armR;
     let seatX0 = innerX0, seatX1 = innerX1;
     for (const c of g.chaises) { if (c.side > 0) seatX1 = c.x0; else seatX0 = c.x1; }
     const seatW = seatX1 - seatX0;
-    const n = Math.max(1, Math.round(seatW / 0.78));
+    const n = couchCushions(seatW, p);
     const cw = seatW / n;
     for (let i = 0; i < n; i++) {
       const x0 = seatX0 + i * cw + 0.004, x1 = seatX0 + (i + 1) * cw - 0.004;
       b.box([x0, sh - cushionH, -hd + backD - 0.02], [x1, sh, hd - 0.005], fab, { collide: false, radius: 0.065, segments: 5 });
     }
     for (const c of g.chaises) {
-      const x0 = c.side > 0 ? c.x0 + 0.004 : c.x0 + (armW > 0 ? armW : 0);
-      const x1 = c.side > 0 ? c.x1 - (armW > 0 ? armW : 0) : c.x1 - 0.004;
+      const x0 = c.side > 0 ? c.x0 + 0.004 : c.x0 + armL;
+      const x1 = c.side > 0 ? c.x1 - armR : c.x1 - 0.004;
       b.box([x0, sh - cushionH, -hd + backD - 0.02], [x1, sh, -hd + c.cl - 0.005], fab, { collide: false, radius: 0.065, segments: 5 });
     }
 
     // Rückenkissen (leicht nach hinten geneigt)
     if (b.three) {
       const backs: [number, number][] = [];
-      const bn = Math.max(1, Math.round((innerX1 - innerX0) / 0.78));
+      const bn = couchCushions(innerX1 - innerX0, p);
       const bw = (innerX1 - innerX0) / bn;
       for (let i = 0; i < bn; i++) backs.push([innerX0 + i * bw + 0.006, innerX0 + (i + 1) * bw - 0.006]);
       const cushionHgt = bh - sh + 0.06;
@@ -169,7 +199,7 @@ export const couch: FurnitureDef = {
     const eyeY = sh + ctx.userHeight * 0.38;
     const z = -g.D / 2 + Math.min(0.58, g.D * 0.55);
     const x0 = g.seatX0, x1 = g.seatX1;
-    const n = Math.max(1, Math.floor((x1 - x0) / 0.62));
+    const n = couchSeats(g);
     const out: Anchor[] = [];
     for (let i = 0; i < n; i++) {
       const x = x0 + (i + 0.5) * ((x1 - x0) / n);

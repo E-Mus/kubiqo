@@ -5,6 +5,7 @@
  * in Meter umgerechnet. Jede Zahl, die mit "ANNAHME" markiert ist, wurde nicht
  * gemessen und kann hier oder in der App (Seitenleiste „Raum“) korrigiert werden.
  */
+import type { DstRule } from '../render/sun';
 import type { V2 } from '../core/types';
 import { add, cross, dist, dot, len, lineIntersect, mul, norm, signedArea, sub } from '../core/math2d';
 
@@ -21,13 +22,15 @@ export interface ProjectOpening {
   height: number;
   sill: number;
   hinge?: 'start' | 'end';
+  /** Fenster: 2 = Flügel schlagen an beiden Seiten an (Standard 1) */
+  leaves?: 1 | 2;
 }
 
 export interface RoomConfig {
   name: string;
   /** Exporte ohne Kennung verwenden das ursprüngliche WG-Aufmaß. */
   layout?: 'custom';
-  shape?: 'rectangle' | 'lShape';
+  shape?: 'rectangle' | 'lShape' | 'chamfer';
   projectOpenings?: ProjectOpening[];
   /** Innenkontur, Ursprung oben links an der Balkonseite, x nach rechts, y nach unten (cm) */
   polygon: V2[];
@@ -73,7 +76,11 @@ export interface RoomConfig {
     height: number; // ANNAHME
     /** Abstand vom Segmentanfang (cm); null = mittig */
     offset: number | null;
-    hinge: 'start' | 'end'; // ANNAHME
+    hinge: 'start' | 'end';
+    /** Anschlagseite vor Ort geprüft (alte gespeicherte Räume werden einmalig umgestellt) */
+    hingeMeasured?: boolean;
+    /** Breite vor Ort gemessen (alte gespeicherte Räume werden einmalig auf 94 cm gesetzt) */
+    widthMeasured?: boolean;
     openAngle: number;
   };
   balcony: { depth: number; railingHeight: number; overhang: number; fullWidth: boolean; roofed?: boolean; sideWalls?: boolean; white?: boolean }; // ANNAHME
@@ -100,7 +107,11 @@ export interface RoomConfig {
   floor: { finish: 'paintedRed' | 'oak'; wear: number };
   /** Bekannte Messwerte zum Abgleich mit der Polygonkontur */
   measured: { label: string; kind: 'segment' | 'depth' | 'width'; segment?: number; value: number }[];
-  orientation: { balconyAzimuth: number; latitude: number; longitude?: number }; // aus OSM
+  /**
+   * Sonnenstand: Ausrichtung der oberen Wand (Außennormale) und Ort. Alles optional anpassbar,
+   * `region` wählt einen ungefähren Ort, `utcOffset`/`dst` die Zeitzone (Standard MEZ/MESZ).
+   */
+  orientation: { balconyAzimuth: number; latitude: number; longitude?: number; region?: string; utcOffset?: number; dst?: DstRule };
   floorLevelAboveGround: number; // ANNAHME
 }
 
@@ -166,10 +177,14 @@ export const DEFAULT_ROOM: RoomConfig = {
   },
   entryDoor: {
     segment: 2,
-    width: 86,
+    // vor Ort gemessen (03.12.2026)
+    width: 94,
+    widthMeasured: true,
     height: 210,
     offset: null,
-    hinge: 'start',
+    // vor Ort geprüft: Türband an der unteren Wand, die Tür schlägt nach innen auf
+    hinge: 'end',
+    hingeMeasured: true,
     openAngle: 90,
   },
   balcony: { depth: 120, railingHeight: 100, overhang: 20, fullWidth: true, roofed: true, sideWalls: true, white: true },
@@ -432,20 +447,24 @@ function buildProjectOpening(o: ProjectOpening, index: number, seg: Segment): Op
   const id = window ? 'window' : 'entryDoor';
   const label = `${window ? 'Fenster' : 'Tür'} ${index + 1}`;
   const inset = window ? 0.045 : 0;
-  const atEnd = o.hinge === 'end';
-  const closedDir = atEnd ? mul(seg.dir, -1) : seg.dir;
+  const pair = window && o.leaves === 2;
+  const width = (end - start - 2 * inset) / (pair ? 2 : 1);
+  const leaf = (atEnd: boolean, suffix: string, name: string): Leaf => {
+    const closedDir = atEnd ? mul(seg.dir, -1) : seg.dir;
+    return {
+      id: `project-opening-${index}${suffix}`, label: window ? `Fensterflügel ${index + 1}${name}` : label,
+      openingId: id, layer: 'inner', part: 'main',
+      hinge: pointOn(seg, atEnd ? end - inset : start + inset, window ? -0.03 : 0),
+      closedDir, sign: rotSign(closedDir, seg.normal), width,
+      yMin: sill + inset, yMax: top - inset, openAngle: Math.PI / 2,
+      thicknessSide: -1, checkCollision: true,
+    };
+  };
   return {
     id, label, segment: seg.index, start, end, sill, top, transom: 0,
     center: pointOn(seg, (start + end) / 2),
     singleWindow: window,
-    leaves: [{
-      id: `project-opening-${index}`, label: window ? `Fensterflügel ${index + 1}` : label,
-      openingId: id, layer: 'inner', part: 'main',
-      hinge: pointOn(seg, atEnd ? end - inset : start + inset, window ? -0.03 : 0),
-      closedDir, sign: rotSign(closedDir, seg.normal), width: end - start - 2 * inset,
-      yMin: sill + inset, yMax: top - inset, openAngle: Math.PI / 2,
-      thicknessSide: -1, checkCollision: true,
-    }],
+    leaves: pair ? [leaf(false, '', ' links'), leaf(true, '-2', ' rechts')] : [leaf(o.hinge === 'end', '', '')],
   };
 }
 

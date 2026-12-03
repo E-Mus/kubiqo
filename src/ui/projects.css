@@ -264,3 +264,8 @@
   .project-card > .project-btn { white-space: normal; max-width: 98px; }
   .project-footer > .project-btn { white-space: normal; }
 }
+
+.project-section-title { margin: 18px 0 2px; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.project-examples .project-card { border-style: dashed; }
+.project-examples .project-card p { max-width: 46ch; }
+.project-dashboard > .project-guidance { margin-bottom: 9px; }

@@ -9,6 +9,19 @@
         "dev"
       ],
       "port": 5183
+    },
+    {
+      "name": "build-preview",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "preview",
+        "--",
+        "--port",
+        "4173",
+        "--strictPort"
+      ],
+      "port": 4173
     }
   ]
 }

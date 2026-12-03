@@ -1,9 +1,27 @@
 import './styles.css';
-import { App } from './ui/App';
+import { Loader } from './ui/Loader';
 
-const root = document.getElementById('app')!;
-const app = new App(root);
-// für Kamerafahrten (Showcase-Video) und Debugging
-(window as unknown as { wgApp: App }).wgApp = app;
-// Präsentations-Renderings (nur Dev-Server)
-if ((import.meta as unknown as { env: { DEV: boolean } }).env.DEV) void import('./showcase/showcase').then((m) => m.install(app.planner));
+const boot = new Loader();
+
+async function start() {
+  await boot.step(0.2, 'Programm wird geladen …');
+  // Die App lädt als eigener Baustein, damit der Ladebildschirm sofort erscheint
+  const { App } = await import('./ui/App');
+  await boot.step(0.5, 'Raum und Möbel werden aufgebaut …');
+  const root = document.getElementById('app')!;
+  const app = new App(root, boot);
+  // für Kamerafahrten (Showcase-Video) und Debugging
+  (window as unknown as { wgApp: typeof app }).wgApp = app;
+  await boot.step(0.8, 'Materialien und Schatten werden vorbereitet …');
+  await app.planner.prepareView();
+  await boot.step(1, 'Fertig');
+  boot.hide();
+  app.welcome();
+  // Präsentations-Renderings (nur Dev-Server)
+  if ((import.meta as unknown as { env: { DEV: boolean } }).env.DEV) void import('./showcase/showcase').then((m) => m.install(app.planner));
+}
+
+start().catch((error: unknown) => {
+  console.error(error);
+  void boot.step(1, `Laden fehlgeschlagen: ${(error as Error)?.message ?? error}. Bitte Seite neu laden.`);
+});

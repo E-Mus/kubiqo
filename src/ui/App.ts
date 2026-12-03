@@ -1,6 +1,5 @@
 import type { Settings, ToolMode, ViewMode } from '../core/types';
 import { Planner } from '../scene/Planner';
-import { PRESETS } from '../layouts/presets';
 import { clear, h, icon } from './dom';
 import { I } from './icons';
 import { LeftPanel } from './LeftPanel';
@@ -8,6 +7,7 @@ import { PropertiesPanel } from './Properties';
 import { AnalysisPanel } from './AnalysisPanel';
 import { openCompare, openSaveDialog } from './Compare';
 import { ProjectsUI } from './Projects';
+import { Loader } from './Loader';
 import { RoomTrailer } from './RoomTrailer';
 
 export class App {
@@ -37,7 +37,7 @@ export class App {
   private projects: ProjectsUI;
   private trailer: RoomTrailer;
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, private readonly loader = new Loader()) {
     this.root = root;
     root.append(
       this.projectBar,
@@ -51,12 +51,16 @@ export class App {
     (window as unknown as { planner: Planner }).planner = p; // für die Browser-Konsole
     this.projects = new ProjectsUI({
       list: () => p.listProjects(),
-      open: (id) => p.openProject(id),
-      create: (setup) => p.createProject(setup),
-      duplicate: (id, name) => p.duplicateProject(id, name),
+      open: (id) => this.behindLoader('Projekt wird geöffnet …', () => p.openProject(id)),
+      create: (setup) => this.behindLoader('Projekt wird angelegt …', () => p.createProject(setup)),
+      duplicate: (id, name) => this.behindLoader('Projekt wird dupliziert …', () => p.duplicateProject(id, name)),
       rename: (id, name) => p.renameProject(id, name),
       editRoom: (id, setup) => p.editProjectRoom(id, setup),
       getRoom: (id) => p.getProjectRoom(id),
+      remove: (id) => p.listProjects().find((x) => x.active)?.id === id
+        ? this.loader.run('Projekt wird gelöscht …', () => p.deleteProject(id), () => p.prepareView())
+        : p.deleteProject(id),
+      addExample: (exampleId) => this.behindLoader('Beispielprojekt wird geladen …', () => p.addExampleProject(exampleId)),
     });
     this.trailer = new RoomTrailer(p, root, this.viewportEl);
     const left = new LeftPanel(p, () => openCompare(p), () => openSaveDialog(p), () => this.projects.editActiveRoom());
@@ -86,7 +90,7 @@ export class App {
     p.on('settings', () => this.syncToolbar());
     p.on('room', () => this.syncToolbar());
     p.on('history', (hs) => { this.undoBtn.disabled = !hs.canUndo; this.redoBtn.disabled = !hs.canRedo; });
-    p.on('plan', () => this.syncVariantSelect());
+    p.on('plan', () => { this.syncVariantSelect(); this.syncToolbar(); });
     p.on('variants', () => this.syncVariantSelect());
     p.on('project', () => {
       this.projects.refresh();
@@ -101,10 +105,21 @@ export class App {
     this.syncVariantSelect();
     this.applyCollapse();
     if (p.report) p.emit('analysis', p.report);
-    if (p.showProjectWelcome) this.projects.show();
     window.addEventListener('keydown', (e) => {
       if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
       if (e.key === '?') this.showHelp();
+    });
+  }
+
+  /** Nach dem Ladebildschirm: beim ersten Besuch die Projektübersicht zeigen */
+  welcome() {
+    if (this.planner.showProjectWelcome) this.projects.show();
+  }
+
+  /** Umbau hinter dem Ladebildschirm; Fehler erscheinen als Hinweis */
+  private behindLoader(label: string, work: () => void | string) {
+    void this.loader.run(label, work, () => this.planner.prepareView()).then((result) => {
+      if (typeof result === 'string') this.planner.emit('toast', { text: result, kind: 'error' });
     });
   }
 
@@ -118,8 +133,7 @@ export class App {
 
     this.variantSelect.addEventListener('change', () => {
       const v = this.variantSelect.value;
-      if (v.startsWith('preset:')) p.loadPreset(v.slice(7));
-      else if (v.startsWith('saved:')) p.loadVariant(v.slice(6));
+      if (v.startsWith('saved:')) p.loadVariant(v.slice(6));
     });
     const variants = group(
       this.variantSelect,
@@ -133,9 +147,9 @@ export class App {
       ['top', I.top, 'Draufsicht orthografisch (2)'],
       ['iso', I.iso, 'Isometrische Architekturansicht (3)'],
       ['walk', I.walk, 'Begehen: WASD + Maus ziehen (4)'],
-      ['desk', I.desk, 'Sitzperspektive Schreibtisch (5)'],
-      ['couch', I.sofa, 'Sitzperspektive (6)'],
-      ['bed', I.bed, 'Liegeperspektive Bett (7)'],
+      ['desk', I.desk, 'Sitzperspektive Schreibtisch (5) · erneut für den nächsten Tisch'],
+      ['couch', I.sofa, 'Sitzperspektive (6) · erneut für den nächsten Platz'],
+      ['bed', I.bed, 'Liegeperspektive Bett (7) · erneut für das nächste Bett'],
     ];
     const viewGroup = group(...views.map(([m, svg, t]) => {
       const b = btn(svg, t, () => p.setView(m));
@@ -162,7 +176,7 @@ export class App {
       ['showCollisions', I.box, 'Kollisionen hervorheben'],
       ['showSwingZones', I.zones, 'Öffnungsbereiche Fenster/Türen/Schrank'],
       ['showBeam', I.beam, 'Projektionskegel'],
-      ['showSightlines', I.eye, 'Sichtachsen Couch/Bett'],
+      ['showSightlines', I.eye, 'Sichtachsen zum Bild'],
       ['showHeatmap', I.heat, 'Laufweg-Heatmap'],
       ['showPaths', I.path, 'Laufwege einblenden'],
     ];
@@ -188,7 +202,10 @@ export class App {
     const file = h('input', { type: 'file', accept: '.json,application/json', style: { display: 'none' } }) as HTMLInputElement;
     file.addEventListener('change', async () => {
       const f = file.files?.[0];
-      if (f) p.importJSON(await f.text());
+      if (f) {
+        const text = await f.text();
+        this.behindLoader('Datei wird importiert …', () => p.importJSON(text));
+      }
       file.value = '';
     });
 
@@ -224,7 +241,18 @@ export class App {
 
   private syncToolbar() {
     const p = this.planner;
-    for (const [m, b] of this.viewButtons) b.classList.toggle('active', p.rig.mode === m);
+    for (const [m, b] of this.viewButtons) {
+      b.classList.toggle('active', p.rig.mode === m);
+      b.style.display = p.viewAvailable(m) ? '' : 'none';
+    }
+    // Werkzeuge, die nur mit passenden Möbeln etwas zeigen
+    const has = (...types: string[]) => p.plan.items.some((i) => i.visible && types.includes(i.type));
+    const relevant: Partial<Record<keyof Settings, boolean>> = {
+      showBeam: has('projector'),
+      showSightlines: has('screen'),
+      cinema: has('screen', 'projector') || p.settings.cinema,
+    };
+    for (const { key, el } of this.toggleButtons) if (key in relevant) el.style.display = relevant[key] ? '' : 'none';
     for (const [m, b] of this.toolButtons) b.classList.toggle('active', p.tool === m);
     for (const { key, el } of this.toggleButtons) el.classList.toggle('active', !!p.settings[key]);
     const s = p.settings;
@@ -249,11 +277,9 @@ export class App {
   private syncVariantSelect() {
     const p = this.planner;
     clear(this.variantSelect);
-    const og1 = h('optgroup', { label: 'Einrichtungskonzepte' }, ...PRESETS.map((pr) => h('option', { value: `preset:${pr.id}` }, `${pr.letter} · ${pr.name}`)));
-    const og2 = h('optgroup', { label: 'Gespeichert' }, ...p.variants.map((v) => h('option', { value: `saved:${v.id}` }, v.name)));
+    const og2 = h('optgroup', { label: 'Varianten' }, ...p.variants.map((v) => h('option', { value: `saved:${v.id}` }, v.name)));
     const cur = h('option', { value: 'current', disabled: true }, `● ${p.plan.name}`);
     this.variantSelect.append(cur);
-    if (!p.isCustomProject) this.variantSelect.append(og1);
     if (p.variants.length) this.variantSelect.append(og2);
     this.variantSelect.value = 'current';
   }

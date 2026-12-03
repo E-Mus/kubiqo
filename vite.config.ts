@@ -36,6 +36,8 @@ function showcaseSave(): Plugin {
 }
 
 export default defineConfig({
+  // Relative Pfade: läuft unter https://<name>.github.io/<repo>/ ebenso wie lokal
+  base: './',
   server: { port: 5183, open: false },
   build: { target: 'es2022', chunkSizeWarningLimit: 1500 },
   plugins: [showcaseSave()],

@@ -3,6 +3,8 @@ import type { PartBuilder } from '../builder';
 import type { ClearZone, FurnitureDef } from '../types';
 import { bool, num, str } from '../types';
 import { decoRow } from './deco';
+import { autoCount, countFrom, fillCompartment, FILL_OPTIONS, type FillKind } from '../fill';
+import type { Params } from '../../core/types';
 
 const CASE_MATS = [
   { value: 'oak', label: 'Eiche' },
@@ -20,7 +22,7 @@ function rng(seed: number) {
 
 export function kallaxSize(p: Record<string, unknown>) {
   const cols = Math.round(num(p as never, 'cols', 3)), rows = Math.round(num(p as never, 'rows', 1));
-  const cell = 0.335, outer = 0.039, inner = 0.016;
+  const cell = num(p as never, 'cell', 0.335), outer = num(p as never, 'board', 0.039), inner = 0.016;
   return { cols, rows, cell, outer, inner, W: cols * cell + (cols - 1) * inner + 2 * outer, H: rows * cell + (rows - 1) * inner + 2 * outer };
 }
 
@@ -62,6 +64,8 @@ export const kallax: FurnitureDef = {
     { key: 'cols', label: 'Fächer horizontal', type: 'number', unit: '', min: 1, max: 5, step: 1, default: 3, group: 'Raster' },
     { key: 'rows', label: 'Fächer vertikal', type: 'number', unit: '', min: 1, max: 5, step: 1, default: 1, group: 'Raster' },
     { key: 'depth', label: 'Tiefe', type: 'number', unit: 'cm', min: 0.3, max: 0.45, step: 0.01, default: 0.39, group: 'Maße' },
+    { key: 'cell', label: 'Fachmaß (innen)', type: 'number', unit: 'cm', min: 0.25, max: 0.42, step: 0.005, default: 0.335, group: 'Maße', hint: 'KALLAX: 33,5 cm. Für Regale anderer Hersteller anpassen.' },
+    { key: 'board', label: 'Außenwangen', type: 'number', unit: 'cm', min: 0.012, max: 0.05, step: 0.001, default: 0.039, group: 'Maße', hint: 'KALLAX: 3,9 cm' },
     { key: 'color', label: 'Farbe außen', type: 'select', default: 'whiteLacquer', group: 'Material', options: KALLAX_COLORS },
     { key: 'innerColor', label: 'Farbe innen (Böden & Wände)', type: 'select', default: 'same', group: 'Material', options: [{ value: 'same', label: 'Wie außen' }, ...KALLAX_COLORS] },
     { key: 'boxes', label: 'Stoffboxen (alt)', type: 'boolean', default: true, group: 'Material', hint: 'Nur wenn „Füllung“ auf Automatisch steht' },
@@ -70,6 +74,10 @@ export const kallax: FurnitureDef = {
     { key: 'handle', label: 'Griff an der Seite', type: 'select', default: 'none', group: 'Treppe', options: [{ value: 'none', label: 'Kein Griff' }, { value: 'left', label: 'Links' }, { value: 'right', label: 'Rechts' }], hint: 'Senkrechter Haltegriff an der Seitenfläche, z. B. zum Einsteigen ins Bett' },
     { key: 'tread', label: 'Trittbrett oben (Treppe)', type: 'boolean', default: false, group: 'Treppe', hint: '21 mm Brett mit Antirutsch – verteilt die Last auf die Seitenwände (KALLAX-Platten sind hohl)' },
   ],
+  summary(p) {
+    const { W, H } = kallaxSize(p);
+    return [`Außenmaß ${(W * 100).toFixed(1).replace('.', ',')} × ${(H * 100).toFixed(1).replace('.', ',')} cm`];
+  },
   build(p, b) {
     const fill = str(p, 'fill', 'auto');
     buildKallax(b, kallaxSize(p), num(p, 'depth'), str(p, 'color', 'whiteLacquer'), bool(p, 'boxes'), 'Regal', {
@@ -197,6 +205,10 @@ export function buildKallax(b: PartBuilder, size: ReturnType<typeof kallaxSize>,
   }
 }
 
+export function sideboardFronts(p: Params) {
+  return countFrom(p, 'autoFronts', 'fronts', num(p, 'width'), num(p, 'frontWidth', 0.6), 1, 8);
+}
+
 export const sideboard: FurnitureDef = {
   type: 'sideboard',
   label: 'Sideboard',
@@ -209,15 +221,24 @@ export const sideboard: FurnitureDef = {
     { key: 'depth', label: 'Tiefe', type: 'number', unit: 'cm', min: 0.25, max: 0.55, step: 0.01, default: 0.35, group: 'Maße' },
     { key: 'height', label: 'Höhe', type: 'number', unit: 'cm', min: 0.25, max: 0.9, step: 0.01, default: 0.45, group: 'Maße' },
     { key: 'legHeight', label: 'Fußhöhe', type: 'number', unit: 'cm', min: 0, max: 0.25, step: 0.01, default: 0.1, group: 'Maße' },
-    { key: 'fronts', label: 'Anzahl Fronten', type: 'number', unit: '', min: 1, max: 6, step: 1, default: 3, group: 'Fronten' },
+    { key: 'autoFronts', label: 'Fronten automatisch', type: 'boolean', default: true, group: 'Fronten', hint: 'Frontanzahl folgt der Breite' },
+    { key: 'frontWidth', label: 'Frontbreite (Ziel)', type: 'number', unit: 'cm', min: 0.3, max: 0.9, step: 0.01, default: 0.6, group: 'Fronten', showIf: (p) => bool(p, 'autoFronts', true) },
+    { key: 'fronts', label: 'Anzahl Fronten', type: 'number', unit: '', min: 1, max: 8, step: 1, default: 3, group: 'Fronten', showIf: (p) => !bool(p, 'autoFronts', true) },
     { key: 'style', label: 'Fronttyp', type: 'select', default: 'mixed', group: 'Fronten', options: [{ value: 'doors', label: 'Türen' }, { value: 'drawers', label: 'Schubladen' }, { value: 'mixed', label: 'Gemischt + offenes Fach' }, { value: 'open', label: 'Offen' }] },
     { key: 'material', label: 'Material', type: 'select', default: 'oak', group: 'Material', options: CASE_MATS },
     { key: 'decor', label: 'Deko (Bücher, Vase)', type: 'boolean', default: true, group: 'Material' },
   ],
+  summary(p) {
+    const n = sideboardFronts(p);
+    return [`${n} ${n === 1 ? 'Front' : 'Fronten'} à ${Math.round((num(p, 'width') / n) * 100)} cm`];
+  },
+  onParamChange(key, value, p): Params {
+    return key === 'autoFronts' && value === false ? { fronts: sideboardFronts(p) } : {};
+  },
   build(p, b) {
     const W = num(p, 'width'), D = num(p, 'depth'), H = num(p, 'height'), lh = num(p, 'legHeight');
     const mat = str(p, 'material', 'oak');
-    const n = Math.round(num(p, 'fronts'));
+    const n = sideboardFronts(p);
     const style = str(p, 'style');
     const hw = W / 2, hd = D / 2;
     b.collider([-hw, 0, -hd], [hw, H, hd], 'Sideboard');
@@ -261,7 +282,7 @@ export const sideboard: FurnitureDef = {
   clearZones(p) {
     const W = num(p, 'width'), D = num(p, 'depth'), H = num(p, 'height'), lh = num(p, 'legHeight');
     if (str(p, 'style') === 'open') return [];
-    const z0 = D / 2, z1 = D / 2 + Math.min(0.42, W / num(p, 'fronts') + 0.02);
+    const z0 = D / 2, z1 = D / 2 + Math.min(0.42, W / sideboardFronts(p) + 0.02);
     const poly: V2[] = [[-W / 2, z0], [W / 2, z0], [W / 2, z1], [-W / 2, z1]];
     return [{ label: 'Fronten Sideboard', polygon: poly, yMin: lh, yMax: H }];
   },
@@ -269,6 +290,13 @@ export const sideboard: FurnitureDef = {
     return [{ label: 'Sideboard', pos: [0, num(p, 'depth') / 2 + 0.45], need: 0.35 }];
   },
 };
+
+/** Türanzahl des Kleiderschranks: Drehtüren nach Zielbreite, Schiebetüren bis ca. 90 cm, Vorhang ca. 60 cm je Bahn */
+export function wardrobeDoors(p: Params) {
+  const type = str(p, 'doorType');
+  const module = type === 'sliding' ? 0.9 : type === 'curtain' ? 0.6 : num(p, 'doorWidth', 0.5);
+  return countFrom(p, 'autoDoors', 'doors', num(p, 'width'), module, type === 'sliding' ? 2 : 1, 6);
+}
 
 export const wardrobe: FurnitureDef = {
   type: 'wardrobe',
@@ -278,25 +306,35 @@ export const wardrobe: FurnitureDef = {
   defaultName: 'Kleiderschrank',
   wallGap: 0.01,
   variants: [
-    { group: 'Modell', label: 'KLEPPSTAD 79 × 55 × 176', description: 'IKEA, 2 Türen, ca. 69 €', params: { width: 0.79, depth: 0.55, height: 1.76, doors: 2, doorType: 'swing', material: 'whiteLacquer' } },
-    { group: 'Modell', label: 'KLEPPSTAD 117 × 55 × 176', description: 'IKEA, 3 Türen', params: { width: 1.17, depth: 0.55, height: 1.76, doors: 3, doorType: 'swing', material: 'whiteLacquer' } },
-    { group: 'Modell', label: 'PAX 100 × 58 × 201', description: 'IKEA-Korpus (ca. 100 €) + 2 Türen; passt knapp unter die Längsbalken des Betts (200 cm)', params: { width: 1.0, depth: 0.58, height: 2.01, doors: 2, doorType: 'swing' } },
-    { group: 'Modell', label: 'PAX 75 × 58 × 201', description: 'IKEA-Korpus ca. 75 € + 1 Tür', params: { width: 0.75, depth: 0.58, height: 2.01, doors: 1, doorType: 'swing' } },
-    { group: 'Modell', label: 'PAX 100 mit Vorhang', description: 'Korpus ohne Türen, Vorhang davor – spart die Türen und den Schwenkbereich', params: { width: 1.0, depth: 0.58, height: 2.01, doors: 2, doorType: 'curtain' } },
-    { group: 'Modell', label: 'VUKU Stoffschrank 74 × 51 × 149', description: 'IKEA, ca. 15 €, sehr leicht', params: { width: 0.74, depth: 0.51, height: 1.49, doors: 1, doorType: 'curtain' } },
+    { group: 'Modell', label: 'KLEPPSTAD 79 × 55 × 176', description: 'IKEA, 2 Türen, ca. 69 €', params: { width: 0.79, depth: 0.55, height: 1.76, autoDoors: false, doors: 2, doorType: 'swing', material: 'whiteLacquer' } },
+    { group: 'Modell', label: 'KLEPPSTAD 117 × 55 × 176', description: 'IKEA, 3 Türen', params: { width: 1.17, depth: 0.55, height: 1.76, autoDoors: false, doors: 3, doorType: 'swing', material: 'whiteLacquer' } },
+    { group: 'Modell', label: 'PAX 100 × 58 × 201', description: 'IKEA-Korpus (ca. 100 €) + 2 Türen; passt knapp unter die Längsbalken des Betts (200 cm)', params: { width: 1.0, depth: 0.58, height: 2.01, autoDoors: false, doors: 2, doorType: 'swing' } },
+    { group: 'Modell', label: 'PAX 75 × 58 × 201', description: 'IKEA-Korpus ca. 75 € + 1 Tür', params: { width: 0.75, depth: 0.58, height: 2.01, autoDoors: false, doors: 1, doorType: 'swing' } },
+    { group: 'Modell', label: 'PAX 100 mit Vorhang', description: 'Korpus ohne Türen, Vorhang davor – spart die Türen und den Schwenkbereich', params: { width: 1.0, depth: 0.58, height: 2.01, autoDoors: false, doors: 2, doorType: 'curtain' } },
+    { group: 'Modell', label: 'VUKU Stoffschrank 74 × 51 × 149', description: 'IKEA, ca. 15 €, sehr leicht', params: { width: 0.74, depth: 0.51, height: 1.49, autoDoors: false, doors: 1, doorType: 'curtain' } },
   ],
   params: [
     { key: 'width', label: 'Breite', type: 'number', unit: 'cm', min: 0.5, max: 2.5, step: 0.01, default: 1.2, group: 'Maße' },
     { key: 'depth', label: 'Tiefe', type: 'number', unit: 'cm', min: 0.35, max: 0.7, step: 0.01, default: 0.6, group: 'Maße' },
     { key: 'height', label: 'Höhe', type: 'number', unit: 'cm', min: 1.4, max: 3.0, step: 0.01, default: 2.2, group: 'Maße' },
-    { key: 'doors', label: 'Anzahl Türen', type: 'number', unit: '', min: 1, max: 4, step: 1, default: 2, group: 'Türen' },
+    { key: 'autoDoors', label: 'Türen automatisch', type: 'boolean', default: true, group: 'Türen', hint: 'Türanzahl folgt der Breite' },
+    { key: 'doorWidth', label: 'Türbreite (Ziel)', type: 'number', unit: 'cm', min: 0.35, max: 0.7, step: 0.01, default: 0.5, group: 'Türen', showIf: (p) => bool(p, 'autoDoors', true) && str(p, 'doorType') === 'swing' },
+    { key: 'doors', label: 'Anzahl Türen', type: 'number', unit: '', min: 1, max: 6, step: 1, default: 2, group: 'Türen', showIf: (p) => !bool(p, 'autoDoors', true) },
     { key: 'doorType', label: 'Türart', type: 'select', default: 'swing', group: 'Türen', options: [{ value: 'swing', label: 'Drehtüren' }, { value: 'sliding', label: 'Schiebetüren' }, { value: 'curtain', label: 'Vorhang' }] },
     { key: 'material', label: 'Material', type: 'select', default: 'whiteLacquer', group: 'Material', options: CASE_MATS },
   ],
+  summary(p) {
+    const n = wardrobeDoors(p), type = str(p, 'doorType');
+    const what = type === 'curtain' ? 'Vorhangbahnen' : type === 'sliding' ? 'Schiebetüren' : 'Türen';
+    return [`${n} ${n === 1 && type !== 'curtain' ? 'Tür' : what} à ${Math.round((num(p, 'width') / n) * 100)} cm`];
+  },
+  onParamChange(key, value, p): Params {
+    return key === 'autoDoors' && value === false ? { doors: wardrobeDoors(p) } : {};
+  },
   build(p, b) {
     const W = num(p, 'width'), D = num(p, 'depth'), H = num(p, 'height');
     const mat = str(p, 'material', 'whiteLacquer');
-    const n = Math.round(num(p, 'doors'));
+    const n = wardrobeDoors(p);
     const type = str(p, 'doorType');
     const hw = W / 2, hd = D / 2;
     b.collider([-hw, 0, -hd], [hw, H, hd], 'Schrank');
@@ -317,7 +355,7 @@ export const wardrobe: FurnitureDef = {
   },
   clearZones(p) {
     const W = num(p, 'width'), D = num(p, 'depth'), H = num(p, 'height');
-    const n = Math.round(num(p, 'doors'));
+    const n = wardrobeDoors(p);
     const type = str(p, 'doorType');
     const hd = D / 2, fw = W / n;
     if (type !== 'swing') {
@@ -342,46 +380,81 @@ export const wardrobe: FurnitureDef = {
   },
 };
 
+/** Raster des Bücherregals: Fächer aus der Höhe, Spalten aus der Breite */
+export function bookshelfGrid(p: Params) {
+  const W = num(p, 'width'), H = num(p, 'height'), t = 0.022;
+  const inner = H - 2 * t;
+  // Manuell zählt „Böden“ die Zwischenböden, Fächer = Böden + 1
+  const rows = bool(p, 'autoShelves', true) ? autoCount(inner, num(p, 'shelfSpacing', 0.36), 1, 14) : Math.max(1, Math.min(14, Math.round(num(p, 'shelves')) + 1));
+  const cols = bool(p, 'dividers', true) && W > 1.0 ? autoCount(W - 2 * t, 0.8, 1, 6) : 1;
+  return { W, H, t, rows, cols, rowH: (inner - (rows - 1) * t) / rows, colW: (W - 2 * t - (cols - 1) * t) / cols };
+}
+
 export const bookshelf: FurnitureDef = {
   type: 'bookshelf',
   label: 'Bücherregal',
   category: 'Stauraum',
-  description: 'Offenes Regal – nutzt die Raumhöhe (bis unter die Decke möglich).',
+  description: 'Offenes Regal. Fächer und Inhalt passen sich der Größe an: Höhe ändern ergibt mehr oder weniger Fächer, ab 100 cm Breite kommen Trennwände dazu.',
   defaultName: 'Bücherregal',
   wallGap: 0.01,
   params: [
-    { key: 'width', label: 'Breite', type: 'number', unit: 'cm', min: 0.4, max: 2.4, step: 0.01, default: 0.8, group: 'Maße' },
+    { key: 'width', label: 'Breite', type: 'number', unit: 'cm', min: 0.4, max: 3.6, step: 0.01, default: 0.8, group: 'Maße' },
     { key: 'depth', label: 'Tiefe', type: 'number', unit: 'cm', min: 0.2, max: 0.45, step: 0.01, default: 0.3, group: 'Maße' },
-    { key: 'height', label: 'Höhe', type: 'number', unit: 'cm', min: 0.6, max: 3.0, step: 0.01, default: 2.0, group: 'Maße' },
-    { key: 'shelves', label: 'Böden', type: 'number', unit: '', min: 1, max: 10, step: 1, default: 5, group: 'Maße' },
+    { key: 'height', label: 'Höhe', type: 'number', unit: 'cm', min: 0.4, max: 3.0, step: 0.01, default: 2.0, group: 'Maße' },
+    { key: 'autoShelves', label: 'Fächer automatisch', type: 'boolean', default: true, group: 'Fächer', hint: 'Fachanzahl folgt der Höhe' },
+    { key: 'shelfSpacing', label: 'Fachhöhe (Ziel)', type: 'number', unit: 'cm', min: 0.2, max: 0.6, step: 0.01, default: 0.36, group: 'Fächer', showIf: (p) => bool(p, 'autoShelves', true) },
+    { key: 'shelves', label: 'Zwischenböden', type: 'number', unit: '', min: 0, max: 13, step: 1, default: 4, group: 'Fächer', showIf: (p) => !bool(p, 'autoShelves', true) },
+    { key: 'dividers', label: 'Senkrechte Trennwände', type: 'boolean', default: true, group: 'Fächer', hint: 'Ab 100 cm Breite etwa alle 80 cm, damit die Böden nicht durchhängen' },
+    { key: 'fill', label: 'Inhalt', type: 'select', default: 'books', group: 'Inhalt', options: FILL_OPTIONS },
     { key: 'material', label: 'Material', type: 'select', default: 'oak', group: 'Material', options: CASE_MATS },
-    { key: 'books', label: 'Bücher', type: 'boolean', default: true, group: 'Material' },
   ],
+  variants: [
+    { group: 'Größe', label: 'Schmal 40 × 200', params: { width: 0.4, height: 2.0 } },
+    { group: 'Größe', label: 'Standard 80 × 200', params: { width: 0.8, height: 2.0 } },
+    { group: 'Größe', label: 'Breit 160 × 200', params: { width: 1.6, height: 2.0 } },
+    { group: 'Größe', label: 'Niedrig 120 × 80', params: { width: 1.2, height: 0.8 } },
+    { group: 'Inhalt', label: 'Bücher', params: { fill: 'books' } },
+    { group: 'Inhalt', label: 'Gemischt', params: { fill: 'mixed' } },
+    { group: 'Inhalt', label: 'Ordner', params: { fill: 'folders' } },
+    { group: 'Inhalt', label: 'Leer', params: { fill: 'none' } },
+  ],
+  summary(p) {
+    const g = bookshelfGrid(p);
+    const cm = (m: number) => `${Math.round(m * 100)} cm`;
+    return [`${g.rows * g.cols} Fächer: ${g.rows} übereinander à ${cm(g.rowH)}${g.cols > 1 ? `, ${g.cols} nebeneinander à ${cm(g.colW)}` : ''}`];
+  },
+  onParamChange(key, value, p): Params {
+    // Automatik aus: aktuelle Fachzahl übernehmen, damit sich nichts sichtbar ändert
+    if (key === 'autoShelves' && value === false) return { shelves: bookshelfGrid(p).rows - 1 };
+    return {};
+  },
   build(p, b) {
-    const W = num(p, 'width'), D = num(p, 'depth'), H = num(p, 'height');
-    const n = Math.round(num(p, 'shelves'));
+    const g = bookshelfGrid(p);
+    const D = num(p, 'depth');
+    const { W, H, t } = g;
     const mat = str(p, 'material', 'oak');
-    const hw = W / 2, hd = D / 2, t = 0.022;
+    const fill = str(p, 'fill', 'books') as FillKind;
+    const hw = W / 2, hd = D / 2;
     b.collider([-hw, 0, -hd], [hw, H, hd], 'Regal');
+    // Seiten, Rückwand, Boden, Deckel
     b.box([-hw, 0, -hd], [-hw + t, H, hd], mat, { collide: false, grain: 'y' });
     b.box([hw - t, 0, -hd], [hw, H, hd], mat, { collide: false, grain: 'y' });
     b.box([-hw + t, 0, -hd], [hw - t, H, -hd + 0.008], mat, { collide: false, grain: 'y' });
-    const gap = (H - t) / (n + 1);
-    const R = rng(Math.round(W * 1000 + H * 10));
-    const bookMats = ['book_a', 'book_b', 'book_c', 'book_d', 'book_e'];
-    for (let i = 0; i <= n + 1; i++) {
-      const y = i === n + 1 ? H - t : i * gap;
-      b.box([-hw + t, y, -hd], [hw - t, y + t, hd], mat, { collide: false, grain: 'x' });
-      if (!bool(p, 'books') || !b.three || i > n) continue;
-      let x = -hw + t + 0.01;
-      const maxX = hw - t - 0.01;
-      while (x < maxX - 0.03) {
-        if (R() < 0.12) { x += 0.06 + R() * 0.1; continue; }
-        const bw = 0.018 + R() * 0.03;
-        const bh = Math.min(gap - 0.03, 0.17 + R() * 0.12);
-        if (x + bw > maxX) break;
-        b.box([x, y + t, -hd + 0.03], [x + bw, y + t + bh, -hd + 0.03 + Math.min(D - 0.05, 0.16 + R() * 0.08)], bookMats[Math.floor(R() * bookMats.length)], { collide: false });
-        x += bw + 0.002;
+    b.box([-hw + t, 0, -hd], [hw - t, t, hd], mat, { collide: false, grain: 'x' });
+    b.box([-hw + t, H - t, -hd], [hw - t, H, hd], mat, { collide: false, grain: 'x' });
+    // Trennwände
+    for (let c = 1; c < g.cols; c++) {
+      const x = -hw + t + c * g.colW + (c - 1) * t;
+      b.box([x, t, -hd + 0.008], [x + t, H - t, hd], mat, { collide: false, grain: 'y' });
+    }
+    // Zwischenböden und Inhalt
+    const R = rng(Math.round(W * 1000 + H * 10 + D * 7));
+    for (let r = 0; r < g.rows; r++) {
+      const y0 = t + r * (g.rowH + t);
+      if (r > 0) b.box([-hw + t, y0 - t, -hd + 0.008], [hw - t, y0, hd], mat, { collide: false, grain: 'x' });
+      for (let c = 0; c < g.cols; c++) {
+        const x0 = -hw + t + c * (g.colW + t);
+        fillCompartment(b, fill, x0, x0 + g.colW, y0, g.rowH, hd - 0.01, D - 0.02, R);
       }
     }
   },

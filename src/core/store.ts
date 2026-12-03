@@ -114,6 +114,13 @@ export function mergeRoom(r: Partial<RoomConfig>): RoomConfig {
   if ([600, 1330].includes(d.floorLevelAboveGround as number)) d.floorLevelAboveGround = 1420;
   const o = d.orientation as { balconyAzimuth: number; latitude: number; longitude?: number };
   if (o && o.balconyAzimuth === 180 && o.latitude === 51) { o.balconyAzimuth = 18.6; o.latitude = 52.4527; o.longitude = 13.5251; }
+  // Türanschlag wurde vor Ort geprüft: Band an der unteren Wand (vorher Annahme rechts)
+  // Maßgeblich ist der gespeicherte Raum, nicht der Standardwert, der beim Mischen mitkommt
+  const ed = d.entryDoor as { hinge: 'start' | 'end'; hingeMeasured?: boolean; hingeChecked?: boolean };
+  if (ed && !(r.entryDoor as { hingeMeasured?: boolean } | undefined)?.hingeMeasured) { ed.hinge = 'end'; ed.hingeMeasured = true; }
+  if (ed) delete ed.hingeChecked;
+  const edW = d.entryDoor as { width: number; widthMeasured?: boolean };
+  if (edW && !(r.entryDoor as { widthMeasured?: boolean } | undefined)?.widthMeasured) { edW.width = 94; edW.widthMeasured = true; }
   const ex = d.exterior as { streetWidth?: number; oppositeLevels?: number; extraLevels?: number } | undefined;
   if (ex && ex.streetWidth === 1100) ex.streetWidth = 1300;
   if (ex && ex.oppositeLevels === undefined) { ex.oppositeLevels = 5; ex.extraLevels = 0; }

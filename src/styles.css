@@ -186,6 +186,7 @@ input, select { font: inherit; color: inherit; }
 /* ---------- Eigenschaften ---------- */
 .props { display: flex; flex-direction: column; }
 .props-head { display: flex; align-items: center; gap: 10px; padding: 12px; }
+.props-summary { margin: 0 12px 10px; padding: 8px 10px; border-radius: 8px; background: var(--panel-2, rgba(127,127,127,.12)); color: var(--muted, inherit); line-height: 1.5; }
 .type-ic, .type-ic svg { width: 26px; height: 26px; color: var(--accent-2); }
 .props-title { flex: 1; min-width: 0; }
 .name-input { width: 100%; background: transparent; border: 1px solid transparent; border-radius: 5px; font-size: 13px; font-weight: 600; padding: 2px 4px; margin-left: -5px; outline: none; }

@@ -86,10 +86,13 @@ export class PropertiesPanel {
     // Parametergruppen
     const groups = new Map<string, ParamDef[]>();
     for (const pd of def.params) {
+      if (pd.showIf && !pd.showIf(it.params)) continue;
       const g = pd.group ?? 'Parameter';
       if (!groups.has(g)) groups.set(g, []);
       groups.get(g)!.push(pd);
     }
+    const summary = def.summary?.(it.params) ?? [];
+    if (summary.length) this.el.append(h('div', { class: 'props-summary small' }, ...summary.map((line) => h('div', null, line))));
     for (const [g, list] of groups) {
       const fields = list.map((pd) => this.paramField(it, pd));
       this.el.append(section(g, [h('div', { class: list.every((x) => x.type === 'number' && !(x as { slider?: boolean }).slider) ? 'grid2' : 'stack' }, ...fields)], { open: g !== 'Konstruktion' && g !== 'Absturzsicherung' }));
@@ -102,14 +105,21 @@ export class PropertiesPanel {
   }
 
   private paramField(it: ItemState, pd: ParamDef) {
-    const set = (v: Params[string], live = false) => this.p.updateItem(it.id, { params: { [pd.key]: v } }, { live });
+    const def = getDef(it.type);
+    // Abhängige Felder (showIf) und die Zusammenfassung nach diskreten Änderungen neu aufbauen
+    const dependent = def.params.some((x) => x.showIf) || !!def.summary;
+    const set = (v: Params[string], live = false) => {
+      const extra = live ? {} : def.onParamChange?.(pd.key, v, it.params) ?? {};
+      this.p.updateItem(it.id, { params: { ...extra, [pd.key]: v } }, { live });
+      if (dependent && !live) this.render();
+    };
     const v = it.params[pd.key];
     switch (pd.type) {
       case 'number':
         return numberField(pd.label, v as number, pd.unit, {
           min: pd.min, max: pd.max, step: pd.step, slider: pd.slider, assumption: pd.assumption, hint: pd.hint, disabled: it.locked,
           onInput: (x) => set(pd.unit === '' ? Math.round(x / pd.step) * pd.step : x, true),
-          onChange: (x) => { set(pd.unit === '' ? Math.round(x / pd.step) * pd.step : x, true); this.p.endEdit(); },
+          onChange: (x) => { set(pd.unit === '' ? Math.round(x / pd.step) * pd.step : x, true); this.p.endEdit(); if (def.summary) this.updateSummary(it.id); },
         });
       case 'select':
         return selectField(pd.label, v as string, pd.options, (x) => set(x), { assumption: pd.assumption, hint: pd.hint });
@@ -118,6 +128,15 @@ export class PropertiesPanel {
       case 'text':
         return textField(pd.label, v as string, (x) => set(x), { hint: pd.hint });
     }
+  }
+
+  /** Zusammenfassung nach Zahlenänderungen aktualisieren, ohne das Panel neu aufzubauen (Fokus bleibt) */
+  private updateSummary(id: string) {
+    const it = this.p.getItem(id);
+    const el = this.el.querySelector('.props-summary');
+    if (!it || !el) return;
+    clear(el as HTMLElement);
+    for (const line of getDef(it.type).summary?.(it.params) ?? []) el.append(h('div', null, line));
   }
 
   private refreshValues() {

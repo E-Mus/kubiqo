@@ -1,4 +1,5 @@
-import { PROJECT_LIMITS, projectPolygon, projectWalls, validateProjectSetup, type ProjectOpening, type ProjectSetup, type ProjectSummary } from '../core/projects';
+import { EXAMPLE_PROJECTS } from '../projects/examples';
+import { mapWallToShape, PROJECT_LIMITS, projectPolygon, projectWalls, validateProjectSetup, type ProjectOpening, type ProjectSetup, type ProjectSummary } from '../core/projects';
 import { signedArea } from '../core/math2d';
 import { clear, h, icon } from './dom';
 import { I } from './icons';
@@ -13,6 +14,8 @@ export interface ProjectActions {
   rename: (id: string, name: string) => void | string;
   editRoom: (id: string, setup: ProjectSetup) => void | string;
   getRoom: (id: string) => ProjectSetup | undefined;
+  remove: (id: string) => void | string | Promise<void | string>;
+  addExample: (exampleId: string) => void | string;
 }
 
 const STEPS = ['Grundriss', 'Türen & Fenster', 'Einrichtung'];
@@ -100,14 +103,38 @@ export class ProjectsUI {
             manage('Umbenennen', () => this.showNameForm(project, 'rename')),
             manage('Duplizieren', () => this.showNameForm(project, 'duplicate')),
             !project.isLegacy && manage('Raum bearbeiten', () => this.editRoom(project.id)),
+            projects.length > 1 && manage('Löschen', async () => {
+              if (!confirm(`„${project.name}“ mit allen Varianten löschen? Das lässt sich nicht rückgängig machen.`)) return;
+              const result = await this.actions.remove(project.id);
+              if (result) this.showErrors(error, [result]);
+              else if (this.dialog.open) this.show();
+            }),
           ),
         ),
         open,
       ));
     }
 
+    const examples = h('ul', { class: 'project-list project-examples', 'aria-label': 'Beispielprojekte' },
+      ...EXAMPLE_PROJECTS.map((example) => {
+        const add = button('Hinzufügen', () => {
+          const result = this.actions.addExample(example.id);
+          if (result) this.showErrors(error, [result]);
+          else this.finish();
+        }, '', I.plus);
+        add.setAttribute('aria-label', `Hinzufügen · ${example.name}`);
+        return h('li', { class: 'project-card example' },
+          h('div', { class: 'project-card__mark' }, glyph(I.iso)),
+          h('div', { class: 'project-card__body' }, h('h3', null, example.name), h('p', null, example.description)),
+          add,
+        );
+      }));
+
     this.present(head,
-      h('div', { class: 'project-scroll project-dashboard' }, cards, error),
+      h('div', { class: 'project-scroll project-dashboard' }, cards, error,
+        h('h3', { class: 'project-section-title' }, 'Beispielprojekte'),
+        h('p', { class: 'project-guidance' }, 'Fügt eine neue Kopie hinzu. Deine Projekte bleiben unverändert.'),
+        examples),
       h('div', { class: 'project-footer' }, button('Schließen', () => this.dialog.close(), 'subtle'),
         button('Neues Projekt', () => this.start(), 'primary', I.plus)),
     );
@@ -201,17 +228,17 @@ export class ProjectsUI {
         h('select', { name: 'shape', onchange: (event: Event) => {
           const value = (event.target as HTMLSelectElement).value as NonNullable<ProjectSetup['shape']>;
           if (value === setup.shape || (value === 'rectangle' && !setup.shape)) return;
-          const mapping = value === 'lShape' ? [0, 3, 4, 5] : [0, 1, 0, 1, 2, 3];
-          for (const opening of setup.openings) opening.wall = mapping[opening.wall];
+          for (const opening of setup.openings) opening.wall = mapWallToShape(opening.wall, setup.shape, value);
           setup.shape = value;
-          if (value === 'lShape') {
-            setup.notchWidth ??= validNotch(setup.width);
-            setup.notchLength ??= validNotch(setup.length);
+          if (value !== 'rectangle') {
+            setup.notchWidth = validNotch(setup.width);
+            setup.notchLength = validNotch(setup.length);
           }
           this.showStep('select[name="shape"]');
         } },
-          h('option', { value: 'rectangle', selected: setup.shape !== 'lShape' }, 'Rechteckig'),
+          h('option', { value: 'rectangle', selected: !setup.shape || setup.shape === 'rectangle' }, 'Rechteckig'),
           h('option', { value: 'lShape', selected: setup.shape === 'lShape' }, 'L-förmig'),
+          h('option', { value: 'chamfer', selected: setup.shape === 'chamfer' }, 'Mit schräger Ecke'),
         )),
       h('div', { class: 'project-fields three' },
         this.numberField('Breite', setup.width, PROJECT_LIMITS.minSide, PROJECT_LIMITS.maxSide, (value) => {
@@ -227,6 +254,19 @@ export class ProjectsUI {
         }),
       ),
     ];
+    if (setup.shape === 'chamfer') fields.push(
+      h('p', { class: 'project-guidance' }, 'Breite und Tiefe sind die längsten Wände. Die schräge Wand liegt unten links und verbindet die untere mit der linken Wand.'),
+      h('div', { class: 'project-fields' },
+        this.numberField('Schräge entlang unten', setup.notchWidth ?? Number.NaN, 20, PROJECT_LIMITS.maxSide, (value) => {
+          setup.notchWidth = value;
+          updatePreview();
+        }),
+        this.numberField('Schräge entlang links', setup.notchLength ?? Number.NaN, 20, PROJECT_LIMITS.maxSide, (value) => {
+          setup.notchLength = value;
+          updatePreview();
+        }),
+      ),
+    );
     if (setup.shape === 'lShape') fields.push(
       h('p', { class: 'project-guidance' }, 'Breite und Tiefe sind die Gesamtmaße der Innenfläche. Die Aussparung liegt oben rechts.'),
       h('div', { class: 'project-fields' },
@@ -321,6 +361,14 @@ export class ProjectsUI {
             : this.numberField('Unterkante über Boden', selected.sill, 15, PROJECT_LIMITS.maxHeight, (value) => {
               selected.sill = value;
             }),
+          isDoor ? null : h('label', { class: 'project-field' }, 'Flügel',
+            h('select', { onchange: (event: Event) => {
+              selected.leaves = (event.target as HTMLSelectElement).value === '2' ? 2 : 1;
+              updatePreview();
+            } },
+              h('option', { value: '1', selected: selected.leaves !== 2 }, 'Einflügelig'),
+              h('option', { value: '2', selected: selected.leaves === 2 }, 'Zweiflügelig'),
+            )),
         ),
         h('div', { class: 'project-opening-note' },
           h('span', null, 'Der Punkt in der Vorschau markiert den Wandanfang.'),

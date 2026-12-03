@@ -1,5 +1,5 @@
 import { DEFAULT_ROOM, resolveRoom } from '../src/config/room';
-import { createProjectRoom, getProjectSetup, newProjectSettings, openProjectWorkspace, projectWalls, validateProjectSetup, writeProjectWorkspace, type ProjectSetup } from '../src/core/projects';
+import { createExampleProject, createProjectRoom, getProjectSetup, newProjectSettings, openProjectWorkspace, projectWalls, validateProjectSetup, writeProjectWorkspace, type ProjectSetup } from '../src/core/projects';
 import { EXPORT_FORMAT, normalizePlan, storage, type ExportFile } from '../src/core/store';
 import { analyzePlan } from '../src/analysis/analysis';
 import { buildStarterPlan } from '../src/layouts/starters';
@@ -55,4 +55,34 @@ check(loaded.projects.length === 2 && loaded.activeId === 'office' && loaded.pro
 const file: ExportFile = { format: EXPORT_FORMAT, version: 1, exportedAt: '2026-01-01', projectName: setup.name, room, plan, settings };
 const parsed = JSON.parse(JSON.stringify(file)) as ExportFile;
 check(resolveRoom(parsed.room).openings.length === 3 && normalizePlan(parsed.plan).items[0].type === 'writingDesk', 'Geometrie und neue Möbeltypen müssen JSON-kompatibel sein.');
-console.log('WG-Migration, Projektspeicher, L-Grundriss, Öffnungen, Starteinrichtung und JSON geprüft.');
+const slanted: ProjectSetup = {
+  name: 'Schräge', width: 390, length: 475, height: 302, shape: 'chamfer', notchWidth: 106, notchLength: 70, template: 'empty',
+  openings: [
+    { kind: 'window', wall: 0, offset: 50, width: 120, height: 190, sill: 85, leaves: 2 },
+    { kind: 'door', wall: 3, offset: 18, width: 90, height: 210, sill: 0, hinge: 'start' },
+  ],
+};
+check(validateProjectSetup(slanted).length === 0, 'Der Grundriss mit Schräge muss gültig sein.');
+check(projectWalls(slanted).map((w) => Math.round(w.length)).join(',') === '390,475,284,127,405', 'Die Wandlängen mit Schräge müssen den Maßen entsprechen.');
+const slantedRoom = resolveRoom(createProjectRoom(slanted));
+check(Math.abs(slantedRoom.area - (3.9 * 4.75 - 1.06 * 0.7 / 2)) < 1e-6 && slantedRoom.segments.length === 5, 'Die Schräge muss die Fläche um das Eckdreieck verkleinern.');
+check(slantedRoom.openings[0].leaves.length === 2 && slantedRoom.openings[1].segment === 3, 'Zweiflügelige Fenster und Türen in der Schräge müssen aufgelöst werden.');
+check(JSON.stringify(getProjectSetup('Schräge', createProjectRoom(slanted))?.notchWidth) === '106', 'Die Schräge muss im Assistenten erneut bearbeitbar sein.');
+check(validateProjectSetup({ ...slanted, notchWidth: 360 }).some((e) => e.includes('Schräge')), 'Eine zu große Schräge muss abgewiesen werden.');
+
+saved.clear();
+const fresh = openProjectWorkspace();
+check(fresh.welcome && fresh.workspace.projects.map((p) => p.name).join('|') === 'Beispiel: WG-Zimmer|Beispiel: Zimmer Olli', 'Beim ersten Start müssen die benannten Beispielprojekte angelegt werden.');
+const [wgExample, olliExample] = fresh.workspace.projects;
+check(wgExample.variants.map((v) => v.name).join('|') === 'Begehbarer Kleiderschrank|Studio|Tunnel|Am Fenster' && wgExample.plan.origin === wgExample.variants[0].id, 'Das WG-Beispiel muss genau die ausgewählten Varianten enthalten.');
+check(olliExample.variants.length === 4 && olliExample.room.shape === 'chamfer', 'Das Olli-Beispiel muss Schräge und Varianten enthalten.');
+for (const project of fresh.workspace.projects) {
+  const room = resolveRoom(project.room);
+  for (const v of project.variants) {
+    const r = analyzePlan(v.plan, room, settings);
+    check(r.collisions.length === 0 || project.room.layout !== 'custom', `${project.name} · ${v.name}: ${r.collisions.length} Kollisionen`);
+  }
+}
+check(createExampleProject('olli')!.id !== olliExample.id && !createExampleProject('fehlt'), 'Beispiele müssen als neue Kopie hinzugefügt werden.');
+
+console.log('WG-Migration, Beispielprojekte, Projektspeicher, L-Grundriss, Schräge, Öffnungen, Starteinrichtung und JSON geprüft.');

@@ -1,0 +1,44 @@
+# Baut die App und veröffentlicht sie auf GitHub Pages.
+# Einmalig im Repo: Settings → Pages → Source „GitHub Actions“.
+# Pages aus einem privaten Repo braucht GitHub Pro. Solange das Repo privat ist, startet der Workflow
+# nur von Hand (Actions → GitHub Pages → Run workflow). Für automatische Updates `push: branches: [main]` ergänzen.
+name: GitHub Pages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run validate:projects
+      - run: npm run validate:furniture
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

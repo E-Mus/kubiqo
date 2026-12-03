@@ -75,7 +75,9 @@ export const mediaShelf: FurnitureDef = {
     const y = top;
     // Konsole & Zubehör
     if (str(p, 'console', 'ps5') === 'ps5') {
-      const cx = num(p, 'consoleAt');
+      // Konsole und Zubehör bleiben auf dem Brett, auch wenn es kürzer wird
+      const L = num(p, 'length'), need = bool(p, 'accessories') ? 1.0 : 0.25;
+      const cx = Math.max(-L / 2 + 0.005, Math.min(num(p, 'consoleAt'), L / 2 - need));
       ps5(b, cx, y, 0);
       // Kabelbündel nach hinten
       b.beam([cx + 0.05, y + 0.04, -0.11], [cx + 0.05, y + 0.005, -hd + 0.01], 0.012, 0.012, 'cableBlack', { collide: false });

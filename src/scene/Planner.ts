@@ -2,12 +2,13 @@
  * Planner: verbindet Zustand, Szene, Analyse und Interaktion.
  */
 import * as THREE from 'three';
+import { nextFrame } from '../ui/Loader';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import type { FurnitureType, ItemState, Params, PlanState, Settings, ToolMode, V2, V3, ViewMode } from '../core/types';
 import { add, dot, mul, norm, raySegment, rotFacing, rotY, sub } from '../core/math2d';
 import { cloneRoomConfig, resolveRoom, type ResolvedRoom, type RoomConfig, type Segment } from '../config/room';
 import { Emitter, History, mergeRoom, download, downloadDataURL, normalizePlan, uid, EXPORT_FORMAT, type ExportFile, type SavedVariant } from '../core/store';
-import { createProjectRoom, getProjectSetup, newProjectSettings, openProjectWorkspace, projectSummaries, validateProjectSetup, writeProjectWorkspace, type ProjectRecord, type ProjectSetup } from '../core/projects';
+import { createExampleProject, createProjectRoom, getProjectSetup, newProjectSettings, openProjectWorkspace, projectSummaries, validateProjectSetup, writeProjectWorkspace, type ProjectRecord, type ProjectSetup } from '../core/projects';
 import { findFreeSpot } from '../layouts/placement';
 import { buildStarterPlan } from '../layouts/starters';
 import { buildItem, collidersFor, getDef, withDefaults } from '../furniture/registry';
@@ -20,7 +21,6 @@ import { Viewport } from '../render/Viewport';
 import { buildRoom, type LeafView, type RoomView } from '../room/RoomBuilder';
 import { CameraRig, isTyping } from './CameraRig';
 import { Overlays } from './Overlays';
-import { getPreset } from '../layouts/presets';
 import { maximizeCinema } from '../analysis/cinemaAssist';
 import { animateFx, collectFx, fxAnimated, type ItemFx, type LightGate, type LightScene } from './LightFx';
 
@@ -290,6 +290,31 @@ export class Planner extends Emitter<PlannerEvents> {
     const { plan, skipped } = buildStarterPlan(setup, resolveRoom(room), settings);
     this.addProject({ id: uid('project'), name: setup.name.trim(), room, plan, settings, variants: [] });
     if (skipped.length) this.emit('toast', { text: `Kein freier Platz für ${skipped.join(', ')}` });
+  }
+
+  /** Beispielprojekt als neues Projekt hinzufügen und öffnen */
+  addExampleProject(exampleId: string) {
+    this.flushProject();
+    const project = createExampleProject(exampleId);
+    if (!project) return 'Dieses Beispielprojekt gibt es nicht.';
+    this.addProject(project);
+  }
+
+  /** Projekt mit Varianten endgültig löschen. Das letzte Projekt bleibt erhalten. */
+  deleteProject(id: string) {
+    const index = this.workspace.projects.findIndex((p) => p.id === id);
+    if (index < 0) return 'Dieses Projekt gibt es nicht mehr.';
+    if (this.workspace.projects.length === 1) return 'Das letzte Projekt kann nicht gelöscht werden. Lege vorher ein anderes an.';
+    const name = this.workspace.projects[index].name;
+    if (id === this.workspace.activeId) {
+      const next = this.workspace.projects[index + 1] ?? this.workspace.projects[index - 1];
+      this.openProject(next.id);
+    }
+    this.workspace.projects = this.workspace.projects.filter((p) => p.id !== id);
+    this.projectHistories.delete(id);
+    this.flushProject();
+    this.emit('project', this.workspace.activeId);
+    this.emit('toast', { text: `„${name}“ gelöscht`, kind: 'ok' });
   }
 
   duplicateProject(id: string, name: string) {
@@ -748,16 +773,40 @@ export class Planner extends Emitter<PlannerEvents> {
   // ---------------------------------------------------------------------------
   // Ansicht, Werkzeug, Einstellungen
   // ---------------------------------------------------------------------------
+  /** Möbeltypen, von denen aus die Augenpunkt-Ansichten möglich sind */
+  static readonly VIEW_TYPES: Record<'desk' | 'couch' | 'bed', string[]> = {
+    desk: ['desk', 'writingDesk'],
+    couch: ['couch', 'sofaElement', 'armchair', 'diningChair', 'officeChair', 'hammock'],
+    bed: ['loftBed', 'bed'],
+  };
+  private viewIndex: Partial<Record<ViewMode, number>> = {};
+
+  /** Sichtbare Möbel mit Augenpunkt für die Ansicht, in Typ-Reihenfolge */
+  viewCandidates(mode: 'desk' | 'couch' | 'bed') {
+    const ctx = this.ctx;
+    return Planner.VIEW_TYPES[mode].flatMap((type) => this.plan.items.filter((i) =>
+      i.type === type && i.visible && (getDef(i.type).anchors?.(i.params, ctx) ?? []).length > 0));
+  }
+
+  /** Ist die Ansicht mit dem aktuellen Plan sinnvoll? */
+  viewAvailable(mode: ViewMode) {
+    if (mode === 'desk' || mode === 'couch' || mode === 'bed') return this.viewCandidates(mode).length > 0;
+    return true;
+  }
+
   setView(mode: ViewMode) {
     const ctx = this.ctx;
     let opts: Parameters<CameraRig['setMode']>[1] = {};
     const scr = this.plan.items.find((i) => i.type === 'screen' && i.visible);
     const screenCenter = scr ? screenRect(scr, ctx).center : null;
     if (mode === 'desk' || mode === 'couch' || mode === 'bed') {
-      const types = mode === 'desk' ? ['desk', 'writingDesk'] : mode === 'couch'
-        ? ['couch', 'armchair', 'sofaElement', 'diningChair'] : ['loftBed', 'bed'];
-      const it = types.map((type) => this.plan.items.find((i) => i.type === type && i.visible)).find(Boolean);
-      if (!it) { this.emit('toast', { text: `Kein ${mode === 'desk' ? 'Schreibtisch' : mode === 'couch' ? 'Sitzmöbel' : 'Bett'} im Plan`, kind: 'error' }); return; }
+      const list = this.viewCandidates(mode);
+      if (!list.length) { this.emit('toast', { text: `Kein ${mode === 'desk' ? 'Schreibtisch' : mode === 'couch' ? 'Sitzmöbel' : 'Bett'} im Plan`, kind: 'error' }); return; }
+      // Erneutes Wählen derselben Ansicht springt zum nächsten passenden Möbel
+      const idx = this.rig.mode === mode ? ((this.viewIndex[mode] ?? 0) + 1) % list.length : 0;
+      this.viewIndex[mode] = idx;
+      const it = list[idx];
+      if (list.length > 1) this.emit('toast', { text: `Blick von ${it.name} (${idx + 1}/${list.length}) · erneut wählen für den nächsten Platz` });
       const anchors = getDef(it.type).anchors?.(it.params, ctx) ?? [];
       let a = anchors[0];
       if (mode === 'couch' && anchors.length) {
@@ -1250,12 +1299,6 @@ export class Planner extends Emitter<PlannerEvents> {
     this.emit('toast', { text: r.message, kind: 'ok' });
   }
 
-  loadPreset(id: string) {
-    if (this.isCustomProject) return;
-    const p = getPreset(id);
-    if (p) this.loadPlan(p.build(), `Variante ${p.letter} geladen`);
-  }
-
   saveVariant(name: string) {
     const v: SavedVariant = { id: uid('var'), name, savedAt: new Date().toISOString(), plan: JSON.parse(JSON.stringify({ ...this.plan, name })) };
     this.variants = [...this.variants, v];
@@ -1280,9 +1323,12 @@ export class Planner extends Emitter<PlannerEvents> {
   }
 
   deleteVariant(id: string) {
+    const name = this.variants.find((v) => v.id === id)?.name;
     this.variants = this.variants.filter((v) => v.id !== id);
+    if (this.plan.origin === id) this.plan.origin = undefined;
     this.persist();
     this.emit('variants', this.variants);
+    if (name) this.emit('toast', { text: `„${name}“ gelöscht`, kind: 'ok' });
   }
 
   exportJSON() {
@@ -1352,6 +1398,20 @@ export class Planner extends Emitter<PlannerEvents> {
   requestRender() {
     this.needsRender = true;
     this.scheduleFrame();
+  }
+
+  /** Für den Ladebildschirm: Shader kompilieren, Schatten neu berechnen und das erste Bild zeichnen */
+  async prepareView() {
+    const { renderer, scene } = this.viewport;
+    try {
+      await renderer.compileAsync(scene, this.rig.camera);
+    } catch (error) {
+      console.warn('Shader konnten nicht vorab kompiliert werden', error);
+    }
+    this.viewport.invalidateShadows();
+    this.requestRender();
+    await nextFrame();
+    await nextFrame();
   }
 
   private scheduleFrame() {

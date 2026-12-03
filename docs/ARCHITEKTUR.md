@@ -13,9 +13,11 @@
 
 ## Projektverwaltung und Assistent
 
-- `core/projects.ts` definiert den Assistenten-Datentyp in Zentimetern, validiert Maße und Öffnungen und baut die Konfiguration. `config/room.ts` liefert die aufgelöste Geometrie in Metern. Öffnungen laufen vom Anfang des jeweils im Uhrzeigersinn nummerierten Wandsegments aus. Die L-Form verwendet eine Aussparung oben rechts.
+- `core/projects.ts` definiert den Assistenten-Datentyp in Zentimetern, validiert Maße und Öffnungen und baut die Konfiguration. `config/room.ts` liefert die aufgelöste Geometrie in Metern. Öffnungen laufen vom Anfang des jeweils im Uhrzeigersinn nummerierten Wandsegments aus. Die L-Form verwendet eine Aussparung oben rechts, die Form `chamfer` eine schräge Wand unten links. Beim Wechsel der Form bleiben Öffnungen über `mapWallToShape` an derselben Raumseite. Fenster aus dem Assistenten haben einen oder zwei Flügel (`leaves`).
 - `RoomConfig.layout === 'custom'` wählt den allgemeinen Grundriss mit `projectOpenings`. Konfigurationen ohne diesen Eintrag verwenden die WG-Maßkette und den bestehenden Balkonaufbau. `RoomBuilder` und die Analyse nutzen für beide dieselbe aufgelöste Geometrie.
 - `ui/Projects.ts` kapselt Projektübersicht und Assistent. `ui/ProjectPlanPreview.ts` zeichnet die Vorschau, und `ui/App.ts` verbindet beide mit dem `Planner`. `layouts/starters.ts` definiert die Starteinrichtungen und verwendet dieselbe Platzierung wie der Editor.
+- Beim ersten Start ohne frühere Daten legt `openProjectWorkspace` die Beispielprojekte aus `projects/examples.ts` an. Ihre Varianten sind gespeicherte Varianten. Die Einrichtungskonzepte in `layouts/presets.ts` erscheinen nicht mehr in der Oberfläche. Sie liefern die WG-Varianten des Beispiels und bleiben für `npm run validate` und die Showcases erhalten.
+- `ui/Loader.ts` steuert den Ladebildschirm aus `index.html`. `main.ts` lädt die App als eigenen Chunk nach. Start und Projektwechsel warten auf `Planner.prepareView()` (Shader kompilieren, Schatten, erstes Bild).
 - Der Speicher `roomplanner.projects.v1` enthält Projekte und die aktive Projekt-ID. Beim ersten Laden übernimmt der Planner die früheren `wgplanner.*`-Einträge. Beim Wechsel speichert er offene Änderungen und verwaltet den Undo-Verlauf je Projekt für die laufende Sitzung. Der JSON-Export bleibt beim Format `wg-zimmer-planner` Version 1 und ergänzt Projektname und Einstellungen.
 
 ## Darstellung und Kamerafahrt
@@ -31,6 +33,7 @@ src/
 ├─ config/
 │  ├─ room.ts          Zentrales Aufmaß (cm), Annahmen, resolveRoom() → Wände, Öffnungen,
 │  │                   Flügel-Schwenkbereiche, Abweichungsprotokoll, Maßketten-Ausgleich
+│  ├─ regions.ts       Ungefähre Regionen für den optionalen Standort (Breite, Länge, Zeitzone)
 │  └─ defaults.ts      UI-Einstellungen, Ergonomie- und Wegbreiten-Richtwerte
 ├─ core/
 │  ├─ types.ts         Datentypen (ItemState, PlanState, Settings …)
@@ -47,13 +50,15 @@ src/
 ├─ analysis/
 │  ├─ clearance.ts     5-cm-Raster, Chamfer-Distanzfeld, Maximin-Dijkstra (breitester Weg)
 │  └─ analysis.ts      Gesamtbericht: Kollisionen, Wege, Fenster, Ergonomie, Projektion, Sichtachsen
+├─ projects/examples.ts Beispielprojekte (WG-Zimmer, Zimmer Olli) für den ersten Start und die Projektübersicht
+├─ projects/olli.ts    Zimmer Olli: Aufmaß, Möbelbestand, Varianten A–D → projekte/zimmer-olli.json
 ├─ layouts/presets.ts  Varianten A–F (in cm wie in der Skizze), mit Begründung
 ├─ room/RoomBuilder.ts Wände als Extrusion mit Aussparungen + Gehrungsfüller, Kastenfenster,
 │                      Balkontür, Eingangstür (animierte Flügel), Balkon, Decke, Boden
 ├─ render/
 │  ├─ textures.ts      Prozedurale Canvas-Texturen (Buche, Eiche, Dielen, Bouclé, Teddy, Testbild …)
 │  ├─ materials.ts     PBR-Materialbibliothek (MeshStandard/MeshPhysical mit Sheen/Clearcoat)
-│  ├─ sun.ts           Sonnenstand aus Datum/Uhrzeit/Breitengrad/Ausrichtung
+│  ├─ sun.ts           Sonnenstand aus Datum/Uhrzeit/Ort/Ausrichtung, Zeitzone + Sommerzeitregel (EU/US/Süd/keine)
 │  └─ Viewport.ts      Renderer, weiche Schatten, GTAO, Tageslicht + Fenster-RectAreaLights, Kino
 ├─ scene/
 │  ├─ CameraRig.ts     Orbit, Draufsicht/Isometrie (orthografisch), First-Person, Sitz-/Liegeperspektiven
@@ -94,4 +99,4 @@ den Schreibtisch virtuell von 62 bis 127 cm hochfährt.
   und eine Umgebungs-Map ein.
 - Kollisionskörper runder Teile (ovaler Tisch, Pflanze) sind konservative Quader-Annäherungen.
 - Wege werden auf 5 cm gerastert; Breiten sind auf ca. ±5 cm genau.
-- Sonnenstand ist eine Näherung (Ortszeit ≈ MEZ/MESZ) – ausreichend für Raumwirkung, nicht für Statik.
+- Sonnenstand ist eine Näherung (Zeitzone mit fester Sommerzeitregel, Umstellungsstunde genähert) – ausreichend für Raumwirkung.

@@ -10,7 +10,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import type { Settings } from '../core/types';
 import type { ResolvedRoom } from '../config/room';
 import type { RoomView } from '../room/RoomBuilder';
-import { compassToWorld, sunPositionAt } from './sun';
+import { compassToWorld, sunPositionAt, zoneOf } from './sun';
 import { buildDaylightSite, sunVisibility, type DaylightSite } from './daylight';
 
 const smooth = (a: number, b: number, x: number) => {
@@ -261,7 +261,7 @@ export class Viewport {
     this.lightingKey = key;
     this.invalidateShadows();
     const o = room.config.orientation;
-    const sp = sunPositionAt(s.dayOfYear, s.hour, o.latitude, o.longitude ?? 13.5251, s.year ?? 2026);
+    const sp = sunPositionAt(s.dayOfYear, s.hour, o.latitude, o.longitude ?? 13.5251, s.year ?? 2026, zoneOf(o));
     const { azimuth, altitude } = sp;
     const [dx, dz] = compassToWorld(azimuth, o.balconyAzimuth);
     const altR = (altitude * Math.PI) / 180;

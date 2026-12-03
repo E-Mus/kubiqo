@@ -1,6 +1,6 @@
 import { DEFAULT_SETTINGS } from '../config/defaults';
 import { resolveRoom, type ProjectOpening, type RoomConfig } from '../config/room';
-import { PRESETS } from '../layouts/presets';
+import { EXAMPLE_PROJECTS } from '../projects/examples';
 import { mergeRoom, normalizePlan, storage, uid, type SavedVariant } from './store';
 import type { PlanState, Settings, V2 } from './types';
 
@@ -11,8 +11,11 @@ export interface ProjectSetup {
   width: number;
   length: number;
   height: number;
-  shape?: 'rectangle' | 'lShape';
+  /** lShape: Aussparung oben rechts. chamfer: schräge Wand unten links. */
+  shape?: 'rectangle' | 'lShape' | 'chamfer';
+  /** Breite der Aussparung bzw. der Schräge entlang der unteren Wand */
   notchWidth?: number;
+  /** Tiefe der Aussparung bzw. der Schräge entlang der linken Wand */
   notchLength?: number;
   openings: ProjectOpening[];
   template: 'empty' | 'bedroom' | 'living' | 'office';
@@ -50,17 +53,40 @@ export const PROJECT_STORAGE_KEY = 'roomplanner.projects.v1';
 
 export function projectPolygon(setup: ProjectSetup): V2[] {
   const { width, length } = setup;
+  if (setup.shape === 'chamfer') {
+    return [[0, 0], [width, 0], [width, length], [setup.notchWidth ?? width / 3, length], [0, length - (setup.notchLength ?? length / 3)]];
+  }
   if (setup.shape !== 'lShape') return [[0, 0], [width, 0], [width, length], [0, length]];
   const x = width - (setup.notchWidth ?? width / 2);
   const z = setup.notchLength ?? length / 2;
   return [[0, 0], [x, 0], [x, z], [width, z], [width, length], [0, length]];
 }
 
+const WALL_LABELS: Record<NonNullable<ProjectSetup['shape']>, string[]> = {
+  rectangle: ['Oben', 'Rechts', 'Unten', 'Links'],
+  lShape: ['Oben', 'Aussparung links', 'Aussparung unten', 'Rechts', 'Unten', 'Links'],
+  chamfer: ['Oben', 'Rechts', 'Unten', 'Schräge', 'Links'],
+};
+
+/** Seite jeder Wand, damit Öffnungen beim Wechsel der Raumform an derselben Seite bleiben */
+const WALL_SIDES: Record<NonNullable<ProjectSetup['shape']>, string[]> = {
+  rectangle: ['top', 'right', 'bottom', 'left'],
+  lShape: ['top', 'notchLeft', 'notchBottom', 'right', 'bottom', 'left'],
+  chamfer: ['top', 'right', 'bottom', 'cut', 'left'],
+};
+const SIDE_FALLBACK: Record<string, string> = { notchLeft: 'right', notchBottom: 'top', cut: 'bottom' };
+
+/** Wandindex nach dem Wechsel der Raumform */
+export function mapWallToShape(wall: number, from: ProjectSetup['shape'], to: ProjectSetup['shape']) {
+  const side = WALL_SIDES[from ?? 'rectangle'][wall] ?? 'top';
+  const target = WALL_SIDES[to ?? 'rectangle'];
+  const index = target.indexOf(side);
+  return index >= 0 ? index : Math.max(0, target.indexOf(SIDE_FALLBACK[side] ?? 'top'));
+}
+
 export function projectWalls(setup: ProjectSetup) {
   const polygon = projectPolygon(setup);
-  const labels = setup.shape === 'lShape'
-    ? ['Oben', 'Aussparung links', 'Aussparung unten', 'Rechts', 'Unten', 'Links']
-    : ['Oben', 'Rechts', 'Unten', 'Links'];
+  const labels = WALL_LABELS[setup.shape ?? 'rectangle'];
   return polygon.map(([x, z], i) => {
     const next = polygon[(i + 1) % polygon.length];
     return { label: labels[i], length: Math.hypot(next[0] - x, next[1] - z) };
@@ -81,6 +107,9 @@ export function validateProjectSetup(setup: ProjectSetup): string[] {
   if (!inRange(setup.height, minHeight, maxHeight)) issues.push(`Die Raumhöhe muss zwischen ${minHeight} und ${maxHeight} cm liegen.`);
   if (setup.shape === 'lShape' && (!inRange(setup.notchWidth, 50, setup.width - minSide) || !inRange(setup.notchLength, 50, setup.length - minSide))) {
     issues.push('Die Aussparung muss mindestens 50 cm breit und tief sein. Die verbleibenden Schenkel brauchen jeweils mindestens 100 cm.');
+  }
+  if (setup.shape === 'chamfer' && (!inRange(setup.notchWidth, 20, setup.width - 50) || !inRange(setup.notchLength, 20, setup.length - 50))) {
+    issues.push('Die Schräge muss entlang beider Wände mindestens 20 cm lang sein. Die angrenzenden Wände brauchen jeweils mindestens 50 cm.');
   }
   if (setup.openings.length > maxOpenings) issues.push(`Je Raum sind bis zu ${maxOpenings} Öffnungen möglich.`);
 
@@ -125,7 +154,7 @@ export function createProjectRoom(setup: ProjectSetup, previous?: RoomConfig): R
     exteriorSegments: [...new Set(setup.openings.filter((op) => op.kind === 'window').map((op) => op.wall))],
     wallThickness: previous?.wallThickness ?? { exterior: 24, interior: 12 },
     floor: previous?.floor ?? { finish: 'oak', wear: 0 },
-    orientation: previous?.orientation ?? { balconyAzimuth: 0, latitude: 50, longitude: 10 },
+    orientation: previous?.orientation ?? { balconyAzimuth: 0, latitude: 50, longitude: 10, region: 'central', utcOffset: 1, dst: 'eu' },
     floorLevelAboveGround: 20,
     measured: [],
     // Die Aufmaßfelder bleiben für ältere JSON-Exporte Bestandteil von RoomConfig.
@@ -143,8 +172,8 @@ export function getProjectSetup(name: string, room: RoomConfig): ProjectSetup | 
   const length = Math.max(...room.polygon.map(([, z]) => z));
   return {
     name, width, length, height: room.ceilingHeight, shape: room.shape ?? 'rectangle',
-    notchWidth: room.shape === 'lShape' ? width - room.polygon[1][0] : undefined,
-    notchLength: room.shape === 'lShape' ? room.polygon[2][1] : undefined,
+    notchWidth: room.shape === 'lShape' ? width - room.polygon[1][0] : room.shape === 'chamfer' ? room.polygon[3][0] : undefined,
+    notchLength: room.shape === 'lShape' ? room.polygon[2][1] : room.shape === 'chamfer' ? length - room.polygon[4][1] : undefined,
     openings: structuredClone(room.projectOpenings ?? []), template: 'empty',
   };
 }
@@ -183,11 +212,23 @@ export function openProjectWorkspace(): { workspace: ProjectWorkspace; welcome: 
     console.warn('Projekte konnten nicht gelesen werden', error);
   }
   const plan = storage.loadPlan();
-  const project: ProjectRecord = {
-    id: uid('project'), name: 'WG-Zimmer', plan: plan ?? PRESETS[0].build(),
-    room: storage.loadRoom(), settings: storage.loadSettings(), variants: storage.loadVariants(),
-  };
-  return { workspace: { version: 1, activeId: project.id, projects: [project] }, welcome: !plan };
+  if (plan) {
+    // Frühere Einzelversion: vorhandenes WG-Zimmer übernehmen
+    const project: ProjectRecord = {
+      id: uid('project'), name: 'WG-Zimmer', plan,
+      room: storage.loadRoom(), settings: storage.loadSettings(), variants: storage.loadVariants(),
+    };
+    return { workspace: { version: 1, activeId: project.id, projects: [project] }, welcome: false };
+  }
+  // Erster Start: Beispielprojekte anlegen
+  const projects = EXAMPLE_PROJECTS.map((example) => ({ ...example.build(), id: uid('project') }));
+  return { workspace: { version: 1, activeId: projects[0].id, projects }, welcome: true };
+}
+
+/** Ein Beispielprojekt als neues, eigenständiges Projekt */
+export function createExampleProject(exampleId: string): ProjectRecord | undefined {
+  const example = EXAMPLE_PROJECTS.find((e) => e.id === exampleId);
+  return example && { ...example.build(), id: uid('project') };
 }
 
 export function writeProjectWorkspace(workspace: ProjectWorkspace): boolean {

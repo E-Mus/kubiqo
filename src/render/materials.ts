@@ -166,6 +166,7 @@ export class MaterialLibrary implements MaterialProvider {
     F.set('whiteMetal', std({ color: 0xeeeeea, roughness: 0.35, metalness: 0.3 }));
     F.set('greyMetal', std({ color: 0x8d8f92, roughness: 0.35, metalness: 0.7 }));
     F.set('chrome', std({ color: 0xd8d8d8, roughness: 0.12, metalness: 1 }));
+    F.set('mirror', std({ color: 0xf2f5f6, roughness: 0.03, metalness: 1 }));
     F.set('brass', std({ color: 0xc7a46a, roughness: 0.28, metalness: 1 }));
     F.set('blackPlastic', std({ color: 0x151517, roughness: 0.55 }));
     F.set('monitorBody', std({ color: 0x1a1b1e, roughness: 0.4, metalness: 0.2 }));
@@ -239,6 +240,8 @@ export class MaterialLibrary implements MaterialProvider {
     F.set('leather_black', () => new THREE.MeshPhysicalMaterial({ color: 0x1c1b1b, roughness: 0.45, clearcoat: 0.2, clearcoatRoughness: 0.45 }));
     F.set('fabric_microfaser_anthrazit', fabric(0x3b3742, 'fleece', 0.55, 0.45, 16)); // Velours-Mikrofaser (Kleinanzeige Rudow)
     F.set('fabric_mustard', fabric(0xa8843c, 'cord', 0.75, 0.85, 15)); // Breitcord beige-senf (Kleinanzeige R6)
+    F.set('fabric_cord_salbei', fabric(0x8a9a7c, 'cord', 0.78, 0.85, 15)); // Cord salbeigrün (Elmau)
+    F.set('fabric_cord_gruen', fabric(0x4f6b4a, 'cord', 0.78, 0.85, 15)); // Cord grün (Sara, Genua)
     F.set('fabric_charcoal', fabric(0x4a4a4c, 'boucle', 0.8, 1.6, 7));
     F.set('mesh_black', fabric(0x222224, 'linen', 0.4, 0.6, 8));
     F.set('mattress', fabric(0xf2f0ea, 'linen', 0.5, 0.5, 9));
