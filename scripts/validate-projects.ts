@@ -72,7 +72,7 @@ check(validateProjectSetup({ ...slanted, notchWidth: 360 }).some((e) => e.includ
 
 saved.clear();
 const fresh = openProjectWorkspace();
-check(fresh.welcome && fresh.workspace.projects.map((p) => p.name).join('|') === 'Beispiel: WG-Zimmer|Beispiel: Zimmer Olli', 'Beim ersten Start müssen die benannten Beispielprojekte angelegt werden.');
+check(fresh.welcome && fresh.workspace.projects.map((p) => p.name).join('|') === 'Beispiel: Altbau-Loft mit Balkon|Beispiel: Plattenbude mit Schräge', 'Beim ersten Start müssen die benannten Beispielprojekte angelegt werden.');
 const [wgExample, olliExample] = fresh.workspace.projects;
 check(wgExample.variants.map((v) => v.name).join('|') === 'Begehbarer Kleiderschrank|Studio|Tunnel|Am Fenster' && wgExample.plan.origin === wgExample.variants[0].id, 'Das WG-Beispiel muss genau die ausgewählten Varianten enthalten.');
 check(olliExample.variants.length === 4 && olliExample.room.shape === 'chamfer', 'Das Olli-Beispiel muss Schräge und Varianten enthalten.');

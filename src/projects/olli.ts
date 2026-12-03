@@ -35,7 +35,7 @@ const SLANT = Math.hypot(WIDTH - CORRIDOR, NEIGHBOUR - KITCHEN);
 const DOOR_WIDTH = 90.5;
 
 export const OLLI_SETUP: ProjectSetup = {
-  name: 'Zimmer Olli',
+  name: 'Plattenbude mit Schräge',
   width: WIDTH,
   length: NEIGHBOUR,
   // Annahme wie im WG-Zimmer (gleicher Altbau)

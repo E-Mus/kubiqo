@@ -1,6 +1,6 @@
 /**
- * Beispielprojekte für die Webversion: das WG-Zimmer mit den ausgewählten Einrichtungskonzepten
- * und Zimmer Olli. Beide erscheinen beim ersten Start und lassen sich jederzeit erneut hinzufügen.
+ * Beispielprojekte für die Webversion: „Altbau-Loft mit Balkon“ (das WG-Zimmer mit den ausgewählten
+ * Einrichtungskonzepten) und „Plattenbude mit Schräge“ (Zimmer Olli). Beide erscheinen beim ersten Start und lassen sich jederzeit erneut hinzufügen.
  * Varianten sind gespeicherte Varianten, also umbenenn-, überschreib- und löschbar.
  */
 import { DEFAULT_SETTINGS } from '../config/defaults';
@@ -34,7 +34,7 @@ function wgExample(): Omit<ProjectRecord, 'id'> {
     return { id, name, savedAt, plan: { ...p.build(), name, origin: id } };
   });
   return {
-    name: 'Beispiel: WG-Zimmer',
+    name: 'Beispiel: Altbau-Loft mit Balkon',
     room: mergeRoom(structuredClone(DEFAULT_ROOM)),
     plan: structuredClone(variants[0].plan),
     settings: structuredClone(DEFAULT_SETTINGS),
@@ -45,7 +45,7 @@ function wgExample(): Omit<ProjectRecord, 'id'> {
 function olliExample(): Omit<ProjectRecord, 'id'> {
   const file = buildOlliExport('2026-12-03T12:00:00.000Z');
   return {
-    name: 'Beispiel: Zimmer Olli',
+    name: 'Beispiel: Plattenbude mit Schräge',
     room: file.room, plan: file.plan, settings: file.settings!, variants: file.variants ?? [],
   };
 }
@@ -53,14 +53,14 @@ function olliExample(): Omit<ProjectRecord, 'id'> {
 export const EXAMPLE_PROJECTS: ExampleProject[] = [
   {
     id: 'wg',
-    name: 'Beispiel: WG-Zimmer',
-    description: 'Altbauzimmer mit Balkon und Hochbett. Varianten: Begehbarer Kleiderschrank, Studio, Tunnel, Am Fenster.',
+    name: 'Beispiel: Altbau-Loft mit Balkon',
+    description: 'Hohes Altbauzimmer mit Balkon, Hochbett aus Buche und Straßenabsperrung. Varianten: Begehbarer Kleiderschrank, Studio, Tunnel, Am Fenster.',
     build: wgExample,
   },
   {
     id: 'olli',
-    name: 'Beispiel: Zimmer Olli',
-    description: 'Zimmer mit schräger Ecke, Hochbett und zwei Couches. Vier Varianten, zwei davon mit Schreibtisch unter dem Bett.',
+    name: 'Beispiel: Plattenbude mit Schräge',
+    description: 'Plattenspieler, Sprühdosen und zwei Couches in einem Zimmer mit schräger Ecke. Vier Varianten, zwei mit Schreibtisch unter dem Hochbett.',
     build: olliExample,
   },
 ];

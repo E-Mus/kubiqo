@@ -29,7 +29,7 @@ Möbel wachsen mit, statt sich zu strecken. Beim Bücherregal folgt die Zahl der
 
 ## Beispielprojekte, Löschen und Ladebildschirm
 
-Beim ersten Start legt die App zwei Beispielprojekte an: **Beispiel: WG-Zimmer** mit den Varianten Begehbarer Kleiderschrank, Studio, Tunnel und Am Fenster sowie **Beispiel: Zimmer Olli** mit vier Varianten. In der Projektübersicht fügst du unter **Beispielprojekte** jederzeit eine neue Kopie hinzu. Projekte löschst du in der Übersicht, Varianten unter **Varianten** mit dem Papierkorb. Das letzte Projekt bleibt erhalten.
+Beim ersten Start legt die App zwei Beispielprojekte an: **Beispiel: Altbau-Loft mit Balkon** (das WG-Zimmer) mit den Varianten Begehbarer Kleiderschrank, Studio, Tunnel und Am Fenster sowie **Beispiel: Plattenbude mit Schräge** (Ollis Zimmer) mit vier Varianten. In der Projektübersicht fügst du unter **Beispielprojekte** jederzeit eine neue Kopie hinzu. Projekte löschst du in der Übersicht, Varianten unter **Varianten** mit dem Papierkorb. Das letzte Projekt bleibt erhalten.
 
 Beim Start und beim Wechsel des Projekts zeigt die App einen Ladebildschirm, bis Möbel, Materialien und das erste Bild bereit sind.
 

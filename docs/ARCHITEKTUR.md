@@ -50,7 +50,7 @@ src/
 ├─ analysis/
 │  ├─ clearance.ts     5-cm-Raster, Chamfer-Distanzfeld, Maximin-Dijkstra (breitester Weg)
 │  └─ analysis.ts      Gesamtbericht: Kollisionen, Wege, Fenster, Ergonomie, Projektion, Sichtachsen
-├─ projects/examples.ts Beispielprojekte (WG-Zimmer, Zimmer Olli) für den ersten Start und die Projektübersicht
+├─ projects/examples.ts Beispielprojekte „Altbau-Loft mit Balkon“ und „Plattenbude mit Schräge“ für den ersten Start und die Projektübersicht
 ├─ projects/olli.ts    Zimmer Olli: Aufmaß, Möbelbestand, Varianten A–D → projekte/zimmer-olli.json
 ├─ layouts/presets.ts  Varianten A–F (in cm wie in der Skizze), mit Begründung
 ├─ room/RoomBuilder.ts Wände als Extrusion mit Aussparungen + Gehrungsfüller, Kastenfenster,
