@@ -2,11 +2,27 @@ import './styles.css';
 import { Loader } from './ui/Loader';
 import { initTheme } from './ui/theme';
 
-initTheme();
+function isMobileDevice() {
+  const { userAgent, platform, maxTouchPoints, userAgentData } = navigator as Navigator & {
+    userAgentData?: { mobile?: boolean; platform?: string };
+  };
+  return userAgentData?.mobile === true
+    || /^(Android|iOS|iPadOS)$/i.test(userAgentData?.platform ?? '')
+    || /Android|Mobi|Tablet|iPhone|iPad|iPod|IEMobile|Windows Phone|BlackBerry|webOS/i.test(userAgent)
+    // iPadOS verwendet in Safari häufig die Desktop-Kennung von macOS.
+    || (maxTouchPoints > 1 && (platform === 'MacIntel' || /Macintosh/i.test(userAgent)));
+}
 
-const boot = new Loader();
+function showDesktopNotice() {
+  document.getElementById('boot')?.remove();
+  document.getElementById('app')?.remove();
+  document.getElementById('desktop-notice')!.hidden = false;
+  void import('./ui/Legal').then(({ legalLinks }) => {
+    document.getElementById('desktop-notice-content')?.append(legalLinks());
+  });
+}
 
-async function start() {
+async function start(boot: Loader) {
   await boot.step(0.2, 'Programm wird geladen …');
   // Die App lädt als eigener Baustein, damit der Ladebildschirm sofort erscheint
   const [{ App }, { openWorkspaceStorage }] = await Promise.all([import('./ui/App'), import('./core/workspaceStorage')]);
@@ -26,7 +42,13 @@ async function start() {
   if ((import.meta as unknown as { env: { DEV: boolean } }).env.DEV) void import('./showcase/showcase').then((m) => m.install(app.planner));
 }
 
-start().catch((error: unknown) => {
-  console.error(error);
-  void boot.step(1, `Laden fehlgeschlagen: ${(error as Error)?.message ?? error}. Bitte Seite neu laden.`);
-});
+if (isMobileDevice()) {
+  showDesktopNotice();
+} else {
+  initTheme();
+  const boot = new Loader();
+  void start(boot).catch((error: unknown) => {
+    console.error(error);
+    void boot.step(1, `Laden fehlgeschlagen: ${(error as Error)?.message ?? error}. Bitte Seite neu laden.`);
+  });
+}

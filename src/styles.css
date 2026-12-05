@@ -104,6 +104,19 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
+#desktop-notice {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  overflow: auto;
+  padding: clamp(20px, 8vw, 40px);
+  text-align: center;
+}
+#desktop-notice[hidden] { display: none; }
+#desktop-notice-content { width: min(100%, 380px); }
+#desktop-notice h1 { margin: 0; font-size: clamp(1.5rem, 5vw, 2rem); line-height: 1.2; }
+#desktop-notice p { margin: 12px 0 24px; color: var(--muted); line-height: 1.5; }
+
 #app { height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto var(--tb-h) 1fr var(--st-h); }
 button { font: inherit; color: inherit; }
 input, select { font: inherit; color: inherit; }
