@@ -108,43 +108,110 @@ export function woodTexture(key: keyof typeof WOOD, repeat = 1) {
 }
 
 /** Dielenboden: 2 m × 2 m Kachel, Dielen 18 cm breit, Längsrichtung entlang v */
-export function floorTexture() {
+export function floorTexture(laminate = false) {
   const size = 2048;
   const { c, g } = canvas(size, size);
   const R = rng(91);
-  const wood = woodCanvas(WOOD.floor, 1024);
-  const plankW = size * (0.18 / 2);
-  const cols = Math.round(size / plankW);
+  const grain = laminate
+    ? { ...WOOD.floor, base: '#a39f9a', dark: '#797571', light: '#b8b5ae', contrast: 0.24 }
+    : WOOD.floor;
+  const wood = woodCanvas(grain, 1024);
+  const cols = 11;
   const pw = size / cols;
+  g.fillStyle = grain.base;
+  g.fillRect(0, 0, size, size);
   for (let i = 0; i < cols; i++) {
-    let y = -R() * size * 0.6;
-    while (y < size) {
-      const L = size * (0.55 + R() * 0.6);
-      g.save();
-      g.beginPath();
-      g.rect(i * pw, y, pw, L);
-      g.clip();
-      // Holz gedreht, damit die Maserung entlang der Diele läuft
-      g.translate(i * pw + pw / 2, y + L / 2);
-      g.rotate(Math.PI / 2);
-      g.drawImage(wood, -L / 2 - R() * 200, -pw / 2 - R() * 600, 1024 * 1.2, 1024 * 1.2);
-      g.restore();
-      // dezente Tönung pro Diele
-      g.globalAlpha = 0.03 + R() * 0.07;
-      g.fillStyle = R() > 0.5 ? '#e9d2ad' : '#8e6a45';
-      g.fillRect(i * pw, y, pw, L);
-      g.globalAlpha = 0.45;
-      g.fillStyle = '#5a4128';
-      g.fillRect(i * pw, y, pw, 2);
-      g.globalAlpha = 1;
-      y += L;
+    let y = -R() * size;
+    const first = size * (0.52 + R() * 0.26);
+    for (const length of [first, size - first]) {
+      const sourceY = R() * 766;
+      const tint = R() > 0.5 ? grain.light : grain.dark;
+      const alpha = 0.013 + R() * 0.027;
+      // Dieselbe Diele setzt sich beim Wiederholen der Textur an der Gegenseite fort.
+      for (const top of [y, y + size]) {
+        g.save();
+        g.translate((i + 1) * pw, top);
+        g.rotate(Math.PI / 2);
+        g.drawImage(wood, 0, sourceY, 1024, 258, 0, 0, length, pw);
+        g.globalAlpha = alpha;
+        g.fillStyle = tint;
+        g.fillRect(0, 0, length, pw);
+        g.globalAlpha = 0.35;
+        g.fillStyle = grain.dark;
+        g.fillRect(0, 0, 2, pw);
+        g.restore();
+      }
+      y += length;
     }
-    g.globalAlpha = 0.5;
-    g.fillStyle = '#4a3522';
+    g.globalAlpha = 0.43;
+    g.fillStyle = grain.dark;
     g.fillRect(i * pw, 0, 2, size);
     g.globalAlpha = 1;
   }
   return toTexture(c, true, 0.5);
+}
+
+/** Fischgrät aus einzelnen Eichenstäben mit 60 × 12 cm. */
+export function herringboneTexture() {
+  const size = 1024;
+  const { c, g } = canvas(size, size);
+  const grain = WOOD.floor;
+  const wood = woodCanvas(grain, 512);
+  const ratio = 5;
+  const width = size / (ratio * Math.SQRT2);
+  const length = width * ratio;
+  g.fillStyle = grain.base;
+  g.fillRect(0, 0, size, size);
+  g.translate(size / 2, size / 2);
+  g.rotate(Math.PI / 4);
+  for (let row = -13; row <= 13; row++) {
+    const R = rng(10 + (row % ratio + ratio) % ratio);
+    const sourceY = R() * 384;
+    const tint = R() > 0.5 ? grain.light : grain.dark;
+    for (let stripe = -3; stripe <= 3; stripe++) {
+      const x = (row + stripe * 2 * ratio) * width;
+      const y = row * width;
+      g.drawImage(wood, 0, sourceY, 512, 128, x, y, length, width);
+      g.save();
+      g.translate(x + 2 * ratio * width, y);
+      g.rotate(Math.PI / 2);
+      g.drawImage(wood, 0, 384 - sourceY, 512, 128, 0, 0, length, width);
+      g.restore();
+      g.globalAlpha = 0.035;
+      g.fillStyle = tint;
+      g.fillRect(x, y, length, width);
+      g.fillRect(x + (2 * ratio - 1) * width, y, width, length);
+      g.globalAlpha = 0.5;
+      g.lineWidth = 1.5;
+      g.strokeStyle = grain.dark;
+      g.strokeRect(x, y, length, width);
+      g.strokeRect(x + (2 * ratio - 1) * width, y, width, length);
+      g.globalAlpha = 1;
+    }
+  }
+  return toTexture(c, true, 1 / (0.6 * Math.SQRT2));
+}
+
+export function mineralFloorTexture(tiled: boolean) {
+  const size = 768;
+  const { c, g } = canvas(size, size);
+  const R = rng(tiled ? 41 : 49);
+  g.fillStyle = tiled ? '#8e8d85' : '#b8b7b2';
+  g.fillRect(0, 0, size, size);
+  if (tiled) {
+    const half = size / 2;
+    ['#cecbc0', '#d2cfc5', '#d0cdc3', '#cac8be'].forEach((color, i) => {
+      g.fillStyle = color;
+      g.fillRect((i % 2) * half + 1.5, Math.floor(i / 2) * half + 1.5, half - 3, half - 3);
+    });
+  }
+  for (let i = 0; i < 4200; i++) {
+    g.globalAlpha = 0.025 + R() * 0.045;
+    g.fillStyle = R() > 0.5 ? '#ffffff' : '#65635e';
+    const span = 1 + R() * 7;
+    g.fillRect(R() * size, R() * size, span, 1 + R() * 3);
+  }
+  return toTexture(c, true, tiled ? 1 / 1.2 : 0.5);
 }
 
 /** Stoffstruktur (Bouclé / Teddy / Fleece) als Bump- und Detailtextur */
@@ -238,7 +305,7 @@ export function travertineTexture() {
   return toTexture(c, true, 1);
 }
 
-/** Leinwandbild für den Kinomodus: Filmstandbild „Spree bei Nacht“ im Breitwandformat (2,39:1) */
+/** Leinwandbild für den Kinomodus: Filmstandbild „Fluss bei Nacht“ im Breitwandformat (2,39:1) */
 export function testPatternTexture() {
   const W = 1920, H = 1080;
   const { c, g } = canvas(W, H);
@@ -352,7 +419,7 @@ export function desktopTexture(variant: number) {
     win(900, 90, 330, 260, 'Musik', false);
     const art = g.createLinearGradient(920, 130, 1060, 270); art.addColorStop(0, '#d8902f'); art.addColorStop(1, '#7a2f2a');
     g.fillStyle = art; g.fillRect(920, 130, 120, 120);
-    g.fillStyle = '#1e1e1c'; g.font = font(16, 700); g.fillText('Spree Nights', 1056, 160); g.font = font(13, 400); g.fillStyle = '#67635b'; g.fillText('Schöneweide Tapes', 1056, 182);
+    g.fillStyle = '#1e1e1c'; g.font = font(16, 700); g.fillText('Late Night', 1056, 160); g.font = font(13, 400); g.fillStyle = '#67635b'; g.fillText('Studio Tapes', 1056, 182);
     g.fillStyle = '#d7d3cb'; g.fillRect(920, 290, 290, 4); g.fillStyle = '#56663a'; g.fillRect(920, 290, 170, 4);
   } else {
     win(70, 60, 1140, 610, 'WG-Zimmer Planer — Variante R', false);

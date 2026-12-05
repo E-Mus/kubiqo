@@ -1,8 +1,9 @@
 import { DEFAULT_SETTINGS } from '../config/defaults';
-import { resolveRoom, type ProjectOpening, type RoomConfig } from '../config/room';
-import { EXAMPLE_PROJECTS } from '../projects/examples';
+import { hasEditableContour, resolveRoom, type ProjectOpening, type RoomConfig } from '../config/room';
+import { EXAMPLE_PROJECTS, removeObsoleteWgExampleVariant } from '../projects/examples';
 import { mergeRoom, normalizePlan, storage, uid, type SavedVariant } from './store';
 import type { PlanState, Settings, V2 } from './types';
+import { add, bbox, cross, dist, distPointSegment, dot, mul, norm, raySegment, signedArea, sub } from './math2d';
 
 export type { ProjectOpening } from '../config/room';
 
@@ -12,7 +13,9 @@ export interface ProjectSetup {
   length: number;
   height: number;
   /** lShape: Aussparung oben rechts. chamfer: schräge Wand unten links. */
-  shape?: 'rectangle' | 'lShape' | 'chamfer';
+  shape?: RoomConfig['shape'];
+  /** Ecken in Zentimetern, im Uhrzeigersinn in der Draufsicht. */
+  polygon?: V2[];
   /** Breite der Aussparung bzw. der Schräge entlang der unteren Wand */
   notchWidth?: number;
   /** Tiefe der Aussparung bzw. der Schräge entlang der linken Wand */
@@ -39,10 +42,17 @@ export interface ProjectRecord {
   variants: SavedVariant[];
 }
 
+export interface ApartmentRecord {
+  id: string;
+  name: string;
+  roomIds: string[];
+}
+
 export interface ProjectWorkspace {
   version: 1;
   activeId: string;
   projects: ProjectRecord[];
+  apartments?: ApartmentRecord[];
 }
 
 export const PROJECT_LIMITS = {
@@ -53,6 +63,7 @@ export const PROJECT_STORAGE_KEY = 'roomplanner.projects.v1';
 
 export function projectPolygon(setup: ProjectSetup): V2[] {
   const { width, length } = setup;
+  if (setup.shape === 'polygon') return setup.polygon ?? [];
   if (setup.shape === 'chamfer') {
     return [[0, 0], [width, 0], [width, length], [setup.notchWidth ?? width / 3, length], [0, length - (setup.notchLength ?? length / 3)]];
   }
@@ -66,6 +77,7 @@ const WALL_LABELS: Record<NonNullable<ProjectSetup['shape']>, string[]> = {
   rectangle: ['Oben', 'Rechts', 'Unten', 'Links'],
   lShape: ['Oben', 'Aussparung links', 'Aussparung unten', 'Rechts', 'Unten', 'Links'],
   chamfer: ['Oben', 'Rechts', 'Unten', 'Schräge', 'Links'],
+  polygon: [],
 };
 
 /** Seite jeder Wand, damit Öffnungen beim Wechsel der Raumform an derselben Seite bleiben */
@@ -73,6 +85,7 @@ const WALL_SIDES: Record<NonNullable<ProjectSetup['shape']>, string[]> = {
   rectangle: ['top', 'right', 'bottom', 'left'],
   lShape: ['top', 'notchLeft', 'notchBottom', 'right', 'bottom', 'left'],
   chamfer: ['top', 'right', 'bottom', 'cut', 'left'],
+  polygon: [],
 };
 const SIDE_FALLBACK: Record<string, string> = { notchLeft: 'right', notchBottom: 'top', cut: 'bottom' };
 
@@ -89,8 +102,58 @@ export function projectWalls(setup: ProjectSetup) {
   const labels = WALL_LABELS[setup.shape ?? 'rectangle'];
   return polygon.map(([x, z], i) => {
     const next = polygon[(i + 1) % polygon.length];
-    return { label: labels[i], length: Math.hypot(next[0] - x, next[1] - z) };
+    return { label: labels[i] ?? `Wand ${i + 1}`, length: Math.hypot(next[0] - x, next[1] - z) };
   });
+}
+
+/** Legt eine Öffnung mit ihrem bisherigen Mittelpunkt möglichst nahe an der neuen Kontur ab. */
+export function moveOpeningToContour(opening: ProjectOpening, before: V2[], after: V2[]): ProjectOpening {
+  const start = before[opening.wall];
+  if (!start || after.length < 2) return opening;
+  const direction = norm(sub(before[(opening.wall + 1) % before.length], start));
+  const center = add(start, mul(direction, opening.offset + opening.width / 2));
+  let best = opening, nearest = Infinity;
+  for (const [wall, point] of after.entries()) {
+    const edge = sub(after[(wall + 1) % after.length], point);
+    const length = Math.hypot(...edge);
+    const offset = Math.max(PROJECT_LIMITS.openingEdge, Math.min(
+      length - opening.width - PROJECT_LIMITS.openingEdge,
+      dot(sub(center, point), norm(edge)) - opening.width / 2,
+    ));
+    if (offset + opening.width + PROJECT_LIMITS.openingEdge > length) continue;
+    const distance = dist(center, add(point, mul(norm(edge), offset + opening.width / 2)));
+    if (distance < nearest) {
+      nearest = distance;
+      const reversed = dot(direction, edge) < 0;
+      best = { ...opening, wall, offset: Math.round(offset * 10) / 10,
+        hinge: reversed ? opening.hinge === 'end' ? 'start' : 'end' : opening.hinge };
+    }
+  }
+  return best;
+}
+
+function contourIssue(points: V2[]): string | undefined {
+  if (points.length < 3 || points.length > 64 || points.some((point) =>
+    !Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite))) {
+    return 'Gib 3 bis 64 gültige Eckpunkte ein.';
+  }
+  const edges = points.map((a, index) => ({ a, b: points[(index + 1) % points.length] }));
+  for (const [i, { a, b }] of edges.entries()) {
+    const d = sub(b, a), next = sub(edges[(i + 1) % edges.length].b, b);
+    if (dist(a, b) < 1 || (Math.abs(cross(d, next)) < 1e-7 && dot(d, next) < 0)) {
+      return 'Jede Wand muss mindestens 1 cm lang sein und darf sich nicht überlappen.';
+    }
+    for (let j = i + 2; j < edges.length; j++) {
+      if (i === 0 && j === edges.length - 1) continue;
+      const { a: c, b: e } = edges[j];
+      const t = raySegment(a, d, c, e);
+      if ((t !== null && t <= 1 + 1e-7) || [c, e].some((point) => distPointSegment(point, a, b) < 1e-7)
+        || [a, b].some((point) => distPointSegment(point, c, e) < 1e-7)) {
+        return 'Wände dürfen einander nicht kreuzen oder berühren.';
+      }
+    }
+  }
+  if (signedArea(points) <= 0) return 'Die Kontur muss Fläche einschließen und im Uhrzeigersinn verlaufen.';
 }
 
 function inRange(value: number | undefined, min: number, max: number) {
@@ -101,7 +164,15 @@ export function validateProjectSetup(setup: ProjectSetup): string[] {
   const { minSide, maxSide, minHeight, maxHeight, maxOpenings, openingEdge, minOpeningGap, minHeadroom } = PROJECT_LIMITS;
   const issues: string[] = [];
   if (!setup.name.trim() || setup.name.trim().length > 80) issues.push('Gib einen Projektnamen mit 1 bis 80 Zeichen ein.');
-  if (!inRange(setup.width, minSide, maxSide) || !inRange(setup.length, minSide, maxSide)) {
+  const points = projectPolygon(setup);
+  if (setup.shape === 'polygon') {
+    const issue = contourIssue(points);
+    if (issue) return [...issues, issue];
+  }
+  const bounds = bbox(points);
+  const width = setup.shape === 'polygon' ? bounds.maxX - bounds.minX : setup.width;
+  const length = setup.shape === 'polygon' ? bounds.maxZ - bounds.minZ : setup.length;
+  if (!inRange(width, minSide, maxSide) || !inRange(length, minSide, maxSide)) {
     issues.push(`Breite und Länge müssen zwischen ${minSide} und ${maxSide} cm liegen.`);
   }
   if (!inRange(setup.height, minHeight, maxHeight)) issues.push(`Die Raumhöhe muss zwischen ${minHeight} und ${maxHeight} cm liegen.`);
@@ -122,6 +193,9 @@ export function validateProjectSetup(setup: ProjectSetup): string[] {
       issues.push(`${label} braucht einen Typ und eine Wand.`);
       return;
     }
+    if (op.style && !(window ? op.style === 'tiltTurn' : ['outward', 'sliding', 'passage'].includes(op.style))) {
+      issues.push(`${label} hat eine ungültige Öffnungsart.`);
+    }
     const minWidth = window ? 30 : 50;
     const minOpeningHeight = window ? 30 : 160;
     const sill = window ? op.sill : 0;
@@ -136,6 +210,10 @@ export function validateProjectSetup(setup: ProjectSetup): string[] {
       other.wall === op.wall && other.offset + other.width + minOpeningGap > op.offset && op.offset + op.width + minOpeningGap > other.offset)) {
       issues.push(`${label} braucht ${minOpeningGap} cm Abstand zu anderen Öffnungen an derselben Wand.`);
     }
+    if (op.style === 'sliding') {
+      const parking = op.hinge === 'end' ? op.offset + op.width * 2 : op.offset - op.width;
+      if (parking < 0 || parking > wall.length) issues.push(`${label} braucht neben der Öffnung eine freie Wandlänge in Türbreite.`);
+    }
   });
   return issues;
 }
@@ -143,17 +221,47 @@ export function validateProjectSetup(setup: ProjectSetup): string[] {
 export function createProjectRoom(setup: ProjectSetup, previous?: RoomConfig): RoomConfig {
   const issues = validateProjectSetup(setup);
   if (issues.length) throw new Error(issues[0]);
+  const surfaces = previous?.surfaces ? structuredClone(previous.surfaces) : undefined;
+  let roofSlopes = previous?.roofSlopes ? structuredClone(previous.roofSlopes) : undefined;
+  const polygon = projectPolygon(setup);
+  if (previous && (previous.shape !== setup.shape || (setup.shape === 'polygon'
+      && JSON.stringify(previous.polygon) !== JSON.stringify(polygon)))) {
+    const remap = (index: number) => {
+      if (previous.shape !== 'polygon' && setup.shape !== 'polygon') {
+        return WALL_SIDES[setup.shape ?? 'rectangle'].indexOf(WALL_SIDES[previous.shape ?? 'rectangle'][index]);
+      }
+      const start = previous.polygon[index];
+      if (!start) return -1;
+      const midpoint = mul(add(start, previous.polygon[(index + 1) % previous.polygon.length]), 0.5);
+      const distances = polygon.map((point, i) => distPointSegment(midpoint, point, polygon[(i + 1) % polygon.length]));
+      return distances.indexOf(Math.min(...distances));
+    };
+    if (surfaces?.wallAccents) surfaces.wallAccents = Object.fromEntries(Object.entries(surfaces.wallAccents)
+      .map(([wall, color]) => [remap(Number(wall)), color] as const).filter(([wall]) => wall >= 0));
+    const mappedSlopes = new Map<number, NonNullable<RoomConfig['roofSlopes']>[number]>();
+    for (const slope of roofSlopes ?? []) {
+      const wall = remap(slope.wall);
+      if (wall >= 0 && !mappedSlopes.has(wall) && slope.kneeHeight < setup.height) mappedSlopes.set(wall, { ...slope, wall });
+    }
+    if (roofSlopes) roofSlopes = [...mappedSlopes.values()];
+  }
+  if (surfaces?.wallAccents) {
+    surfaces.wallAccents = Object.fromEntries(Object.entries(surfaces.wallAccents).filter(([wall]) => Number(wall) < polygon.length));
+  }
   return {
     layout: 'custom',
     name: setup.name.trim(),
     shape: setup.shape ?? 'rectangle',
-    polygon: projectPolygon(setup),
+    polygon: structuredClone(polygon),
     projectOpenings: setup.openings.map((op) => ({ ...op, sill: op.kind === 'door' ? 0 : op.sill })),
     wallLabels: projectWalls(setup).map((w) => w.label),
     ceilingHeight: setup.height,
     exteriorSegments: [...new Set(setup.openings.filter((op) => op.kind === 'window').map((op) => op.wall))],
     wallThickness: previous?.wallThickness ?? { exterior: 24, interior: 12 },
     floor: previous?.floor ?? { finish: 'oak', wear: 0 },
+    surfaces,
+    roofSlopes,
+    fixtures: previous?.fixtures ? structuredClone(previous.fixtures) : undefined,
     orientation: previous?.orientation ?? { balconyAzimuth: 0, latitude: 50, longitude: 10, region: 'central', utcOffset: 1, dst: 'eu' },
     floorLevelAboveGround: 20,
     measured: [],
@@ -167,11 +275,13 @@ export function createProjectRoom(setup: ProjectSetup, previous?: RoomConfig): R
 }
 
 export function getProjectSetup(name: string, room: RoomConfig): ProjectSetup | undefined {
-  if (room.layout !== 'custom') return undefined;
-  const width = Math.max(...room.polygon.map(([x]) => x));
-  const length = Math.max(...room.polygon.map(([, z]) => z));
+  if (!hasEditableContour(room)) return undefined;
+  const bounds = bbox(room.polygon);
+  const width = bounds.maxX - bounds.minX;
+  const length = bounds.maxZ - bounds.minZ;
   return {
     name, width, length, height: room.ceilingHeight, shape: room.shape ?? 'rectangle',
+    polygon: room.shape === 'polygon' ? structuredClone(room.polygon) : undefined,
     notchWidth: room.shape === 'lShape' ? width - room.polygon[1][0] : room.shape === 'chamfer' ? room.polygon[3][0] : undefined,
     notchLength: room.shape === 'lShape' ? room.polygon[2][1] : room.shape === 'chamfer' ? length - room.polygon[4][1] : undefined,
     openings: structuredClone(room.projectOpenings ?? []), template: 'empty',
@@ -188,25 +298,38 @@ export function newProjectSettings(): Settings {
 export function projectSummaries(workspace: ProjectWorkspace): ProjectSummary[] {
   return workspace.projects.map((project) => ({
     id: project.id, name: project.name, active: project.id === workspace.activeId,
-    isLegacy: project.room.layout !== 'custom', area: resolveRoom(project.room).area, itemCount: project.plan.items.length,
+    isLegacy: !hasEditableContour(project.room), area: resolveRoom(project.room).area, itemCount: project.plan.items.length,
   }));
+}
+
+export function normalizeProjectWorkspace(state: ProjectWorkspace | undefined): ProjectWorkspace | undefined {
+  if (state?.version !== 1 || !Array.isArray(state.projects) || !state.projects.some((project) => project.id === state.activeId)) return;
+  const projects = state.projects.map((p) => removeObsoleteWgExampleVariant({
+    ...p,
+    room: mergeRoom(p.room),
+    plan: normalizePlan(p.plan),
+    settings: { ...DEFAULT_SETTINGS, ...p.settings, lightGroups: { ...DEFAULT_SETTINGS.lightGroups, ...p.settings?.lightGroups } },
+    variants: (p.variants ?? []).map((v) => ({ ...v, plan: normalizePlan(v.plan) })),
+  }));
+  if (!Array.isArray(state.apartments)) return { version: 1, activeId: state.activeId, projects };
+  const apartmentIds = new Set<string>();
+  const availableRooms = new Set(projects.map((project) => project.id));
+  const apartments: ApartmentRecord[] = [];
+  for (const entry of state.apartments) {
+    if (!entry || typeof entry.id !== 'string' || !entry.id.trim() || apartmentIds.has(entry.id) ||
+        typeof entry.name !== 'string' || !entry.name.trim() || !Array.isArray(entry.roomIds)) continue;
+    apartmentIds.add(entry.id);
+    apartments.push({ id: entry.id, name: entry.name, roomIds: entry.roomIds.filter((id) => availableRooms.delete(id)) });
+  }
+  return { version: 1, activeId: state.activeId, projects, apartments };
 }
 
 export function openProjectWorkspace(): { workspace: ProjectWorkspace; welcome: boolean } {
   try {
     const raw = localStorage.getItem(PROJECT_STORAGE_KEY);
     if (raw) {
-      const state = JSON.parse(raw) as ProjectWorkspace;
-      if (state.version === 1 && Array.isArray(state.projects) && state.projects.some((p) => p.id === state.activeId)) {
-        const projects = state.projects.map((p) => ({
-          ...p,
-          room: mergeRoom(p.room),
-          plan: normalizePlan(p.plan),
-          settings: { ...DEFAULT_SETTINGS, ...p.settings, lightGroups: { ...DEFAULT_SETTINGS.lightGroups, ...p.settings?.lightGroups } },
-          variants: (p.variants ?? []).map((v) => ({ ...v, plan: normalizePlan(v.plan) })),
-        }));
-        return { workspace: { ...state, projects }, welcome: false };
-      }
+      const workspace = normalizeProjectWorkspace(JSON.parse(raw) as ProjectWorkspace);
+      if (workspace) return { workspace, welcome: false };
     }
   } catch (error) {
     console.warn('Projekte konnten nicht gelesen werden', error);

@@ -17,6 +17,20 @@ export type FurnitureType =
   | 'diningChair'
   | 'cabinet'
   | 'kitchenUnit'
+  | 'kitchenBaseCabinet'
+  | 'kitchenWallCabinet'
+  | 'kitchenSink'
+  | 'stove'
+  | 'refrigerator'
+  | 'toilet'
+  | 'vanity'
+  | 'shower'
+  | 'bathtub'
+  | 'ceilingLight'
+  | 'nightstand'
+  | 'childBed'
+  | 'childDesk'
+  | 'toyShelf'
   | 'loftBed'
   | 'clothesRack'
   | 'pipeRail'
@@ -64,6 +78,12 @@ export type FurnitureType =
   | 'ledStrip'
   | 'platform';
 
+export interface ItemMetadata {
+  price?: number;
+  url?: string;
+  note?: string;
+}
+
 export interface ItemState {
   id: string;
   type: FurnitureType;
@@ -78,6 +98,9 @@ export interface ItemState {
   params: Params;
   visible: boolean;
   locked: boolean;
+  meta?: ItemMetadata;
+  /** Möbel mit derselben Gruppenkennung werden gemeinsam ausgewählt und verschoben. */
+  groupId?: string;
 }
 
 export interface PlanState {

@@ -1,13 +1,14 @@
-import type { FurnitureType, Settings } from '../core/types';
+import type { Settings } from '../core/types';
 import type { Planner } from '../scene/Planner';
-import { LIBRARY_ORDER, UNIVERSAL_LIBRARY, getDef } from '../furniture/registry';
-import { DEFAULT_ROOM, ROOM_ASSUMPTIONS, cloneRoomConfig, type RoomConfig } from '../config/room';
+import { SPECIAL_LIBRARY, UNIVERSAL_LIBRARY, getDef } from '../furniture/registry';
+import { DEFAULT_EXTERIOR, DEFAULT_ROOM, FLOOR_FINISHES, ROOM_ASSUMPTIONS, ROOM_SURFACE_COLORS, cloneRoomConfig, isRoomColor, type FloorFinish, type RoomConfig, type RoomSurfaces } from '../config/room';
 import { dayLabel, dayToISO, fmtHour, isoToDay, nowInZone, zoneFromLongitude, zoneLabel, zoneOf, type DstRule } from '../render/sun';
 import { COMPASS, CUSTOM_REGION, DEFAULT_REGION, DST_OPTIONS, REGIONS, UTC_OFFSETS, regionById } from '../config/regions';
 import { lightCategory } from '../scene/Planner';
 import { LIGHT_SCENES, type LightScene } from '../scene/LightFx';
 import { clear, h, icon, parseNum } from './dom';
 import { numberField, section, selectField, toggleField } from './fields';
+import { constructionControls } from './ConstructionControls';
 import { FURNITURE_ICONS, I } from './icons';
 
 type Tab = 'library' | 'scene' | 'variants' | 'room' | 'light';
@@ -19,10 +20,17 @@ export class LeftPanel {
   private tab: Tab = 'library';
   private libraryQuery = '';
 
-  constructor(private p: Planner, private openCompare: () => void, private openSave: () => void, private editProjectRoom: () => void) {
+  constructor(
+    private p: Planner,
+    private openCompare: () => void,
+    private openSave: () => void,
+    private editProjectRoom: () => void,
+    private proposeVariants: () => void,
+  ) {
     this.el.append(this.tabs, this.body);
     p.on('plan', () => (this.tab === 'scene' || this.tab === 'variants') && this.render());
     p.on('selection', () => this.tab === 'scene' && this.render());
+    p.on('clipboard', () => this.tab === 'scene' && this.render());
     p.on('variants', () => this.tab === 'variants' && this.render());
     p.on('project', () => this.render());
     p.on('room', () => this.tab === 'room' && !this.editing() && this.render());
@@ -67,24 +75,12 @@ export class LeftPanel {
 
   // --- Bibliothek ---
   private renderLibrary() {
-    const custom = this.p.roomConfig.layout === 'custom';
-    const cats = new Map<string, FurnitureType[]>();
-    const standardTypes = new Set(UNIVERSAL_LIBRARY.flatMap((group) => group.types));
-    for (const t of LIBRARY_ORDER) {
-      if (custom && standardTypes.has(t)) continue;
-      const c = getDef(t).category;
-      if (!cats.has(c)) cats.set(c, []);
-      cats.get(c)!.push(t);
-    }
-    const order = ['Bestand', 'Wohnen', 'Heimkino', 'Stauraum', 'Baustelle', 'Deko'];
-    const labels: Record<string, string> = { Bestand: 'Vorhanden', Wohnen: 'Wohnen', Heimkino: 'Heimkino', Stauraum: 'Stauraum', Baustelle: 'Baustelle & Straße', Deko: 'Deko, Licht & Vorhänge' };
-    const legacy = order.map((c) => ({ label: labels[c], types: cats.get(c) ?? [] }));
-    const standard = UNIVERSAL_LIBRARY.map((group) => ({
-      ...group,
-      types: custom ? group.types : group.types.filter((t) => !LIBRARY_ORDER.includes(t)),
-    }));
     const search = h('input', { class: 'txt big', type: 'search', placeholder: 'Möbel suchen …', value: this.libraryQuery, 'aria-label': 'Möbel suchen' });
     const results = h('div');
+    const specialTypes = new Set(SPECIAL_LIBRARY.flatMap((group) => group.types));
+    const usesSpecial = [this.p.plan, ...this.p.variants.map((variant) => variant.plan)]
+      .some((plan) => plan.items.some((item) => specialTypes.has(item.type)));
+    let specialOpen = usesSpecial;
     const refresh = () => {
       this.libraryQuery = search.value;
       const query = this.libraryQuery.trim().toLocaleLowerCase('de');
@@ -102,16 +98,83 @@ export class LeftPanel {
         });
         return cards.length ? [section(label, [h('div', { class: 'lib-grid' }, cards)])] : [];
       });
-      const main = groups(custom ? standard : legacy);
-      const additional = groups(custom ? legacy : standard);
+      const main = groups(UNIVERSAL_LIBRARY);
+      const additional = groups(SPECIAL_LIBRARY);
       clear(results);
       results.append(...main);
-      if (additional.length) results.append(section(custom ? 'Weitere Modelle' : 'Universelle Möbel', additional, { open: Boolean(query) || !main.length }));
+      if (additional.length) {
+        const special = section('Spezial & WG', additional, { open: Boolean(query) || specialOpen });
+        if (!query) special.addEventListener('toggle', () => { specialOpen = special.open; });
+        results.append(special);
+      }
       if (!main.length && !additional.length) results.append(h('p', { class: 'muted small pad' }, 'Keine Möbel gefunden.'));
     };
     search.addEventListener('input', refresh);
     this.body.append(h('div', { class: 'pad' }, search), results);
     refresh();
+  }
+
+  private surfaceSection() {
+    const { p } = this;
+    const update = (patch: Partial<RoomSurfaces>) => {
+      p.setRoomConfig({
+        ...cloneRoomConfig(p.roomConfig),
+        surfaces: { ...p.roomConfig.surfaces, ...patch },
+      });
+    };
+    const colors = p.roomConfig.surfaces;
+    const paint = (value: string | undefined, fallback: string) => isRoomColor(value) ? value : fallback;
+    const colorField = (label: string, value: string, change: (value: string) => void) =>
+      h('label', { class: 'surface-color' }, h('span', null, label), h('input', {
+        type: 'color', value, onchange: (event: Event) => change((event.target as HTMLInputElement).value),
+      }));
+
+    const wear = numberField('Abnutzung des Lacks', p.roomConfig.floor.wear, '', { min: 0, max: 1, step: 0.05, slider: true,
+      onChange: (value) => p.setRoomConfig({ ...cloneRoomConfig(p.roomConfig), floor: { ...p.roomConfig.floor, wear: value } }),
+    });
+    wear.classList.add('surface-wear');
+    wear.hidden = p.roomConfig.floor.finish !== 'paintedRed';
+    const floor = selectField('Bodenbelag', p.roomConfig.floor.finish, [...FLOOR_FINISHES], (value) => {
+      const finish = value as FloorFinish;
+      p.setRoomConfig({ ...cloneRoomConfig(p.roomConfig), floor: { ...p.roomConfig.floor, finish } });
+      wear.hidden = finish !== 'paintedRed';
+    });
+
+    const wall = h('select', { class: 'sel', 'aria-label': 'Akzentwand' }, ...p.room.segments.map((seg) =>
+      h('option', { value: String(seg.index) }, seg.label)));
+    const accent = h('input', { type: 'color', onchange: (event: Event) => {
+      const index = Number(wall.value);
+      update({ wallAccents: { ...p.roomConfig.surfaces?.wallAccents, [index]: (event.target as HTMLInputElement).value } });
+      refreshAccent();
+    } });
+    const clearAccent = h('button', { type: 'button', class: 'btn', onclick: () => {
+      const wallAccents = { ...p.roomConfig.surfaces?.wallAccents };
+      delete wallAccents[Number(wall.value)];
+      accent.focus();
+      update({ wallAccents });
+      refreshAccent();
+    } }, 'Akzentfarbe zurücksetzen');
+    const refreshAccent = () => {
+      const activeColor = p.roomConfig.surfaces?.wallAccents?.[Number(wall.value)];
+      accent.value = paint(activeColor, paint(p.roomConfig.surfaces?.wallColor, ROOM_SURFACE_COLORS.wall));
+      clearAccent.disabled = !isRoomColor(activeColor);
+    };
+    wall.addEventListener('change', refreshAccent);
+    refreshAccent();
+    return section('Oberflächen', [
+      floor, wear,
+      colorField('Wandfarbe', paint(colors?.wallColor, ROOM_SURFACE_COLORS.wall), (wallColor) => {
+        update({ wallColor });
+        refreshAccent();
+      }),
+      colorField('Deckenfarbe', paint(colors?.ceilingColor, ROOM_SURFACE_COLORS.ceiling), (ceilingColor) => update({ ceilingColor })),
+      toggleField('Sockelleisten · 6 cm', !!colors?.baseboards, (baseboards) => update({ baseboards })),
+      section('Akzentwand', [
+        h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Wand'), wall),
+        h('label', { class: 'surface-color' }, 'Akzentfarbe', accent),
+        clearAccent,
+      ], { open: false }),
+    ]);
   }
 
   // --- Szenenübersicht ---
@@ -120,16 +183,26 @@ export class LeftPanel {
     const errIds = new Set((r?.warnings ?? []).filter((w) => w.severity === 'error').flatMap((w) => w.itemIds ?? []));
     const list = h('div', { class: 'outliner' });
     for (const it of this.p.plan.items) {
-      const sel = this.p.selection === it.id;
-      list.append(h('div', { class: `out-row ${sel ? 'selected' : ''} ${it.visible ? '' : 'hidden-item'}`, onclick: () => this.p.select(it.id), ondblclick: () => this.p.focusItem(it.id) },
+      const sel = this.p.selectionIds.includes(it.id);
+      list.append(h('div', {
+        class: `out-row ${sel ? 'selected' : ''} ${it.visible ? '' : 'hidden-item'}`,
+        onclick: (event: MouseEvent) => this.p.select(it.id, event.shiftKey), ondblclick: () => this.p.focusItem(it.id),
+      },
         icon(FURNITURE_ICONS[it.type] ?? I.box, 'ic out-ic'),
-        h('span', { class: 'out-name' }, it.name),
+        h('button', { type: 'button', class: 'out-name', 'aria-pressed': String(sel) }, it.name),
+        it.groupId ? h('span', { class: 'muted small', title: 'Teil einer Gruppe' }, icon(I.layers)) : null,
         errIds.has(it.id) ? h('span', { class: 'dot-err', title: 'Konflikt' }) : null,
         h('button', { class: 'mini', title: it.locked ? 'Entsperren' : 'Sperren', onclick: (e: Event) => { e.stopPropagation(); this.p.updateItem(it.id, { locked: !it.locked }); } }, icon(it.locked ? I.lock : I.unlock)),
         h('button', { class: 'mini', title: it.visible ? 'Ausblenden' : 'Einblenden', onclick: (e: Event) => { e.stopPropagation(); this.p.updateItem(it.id, { visible: !it.visible }); } }, icon(it.visible ? I.eye : I.eyeOff)),
       ));
     }
-    this.body.append(section(`Objekte`, [list], { badge: String(this.p.plan.items.length) }));
+    this.body.append(section(`Objekte`, [
+      h('div', { class: 'row-btns pad' },
+        h('button', { class: 'btn', type: 'button', disabled: !this.p.selection, onclick: () => this.p.copySelection() }, 'Kopieren'),
+        h('button', { class: 'btn', type: 'button', disabled: !this.p.canPasteObjects, onclick: () => this.p.pasteObjects() }, 'Einfügen'),
+      ),
+      list,
+    ], { badge: String(this.p.plan.items.length) }));
     const m = this.p.measurements.length;
     this.body.append(section('Messungen', [
       h('p', { class: 'muted small' }, m ? `${m} Messung(en). Werkzeug „Messen“ (M): zwei Punkte anklicken, Shift = achsparallel.` : 'Werkzeug „Messen“ (M): zwei Punkte auf beliebigen Flächen anklicken, Shift = achsparallel.'),
@@ -143,6 +216,7 @@ export class LeftPanel {
     this.body.append(h('div', { class: 'row-btns pad' },
       h('button', { class: 'btn primary', onclick: () => this.openSave() }, icon(I.save), 'Aktuellen Stand speichern'),
       h('button', { class: 'btn', onclick: () => this.openCompare() }, icon(I.columns), 'Vergleichen'),
+      h('button', { class: 'btn', onclick: this.proposeVariants }, icon(I.plus), 'Varianten vorschlagen'),
     ));
     const saved = this.p.variants;
     this.body.append(section('Varianten', saved.length ? saved.map((v) => h('div', { class: `variant saved ${cur === v.id ? 'active' : ''}` },
@@ -153,13 +227,13 @@ export class LeftPanel {
         h('button', { class: 'mini danger', title: 'Löschen', onclick: () => { if (confirm(`„${v.name}“ löschen?`)) this.p.deleteVariant(v.id); } }, icon(I.trash)),
       ),
       h('div', { class: 'muted small' }, new Date(v.savedAt).toLocaleString('de-DE'), ` · ${v.plan.items.length} Objekte`),
-    )) : [h('p', { class: 'muted small' }, 'Noch nichts gespeichert. Gespeicherte Varianten liegen im LocalStorage des Browsers und im JSON-Export.')]));
+    )) : [h('p', { class: 'muted small' }, 'Noch nichts gespeichert. Gespeicherte Varianten liegen im Projektspeicher dieses Browsers und im JSON-Export.')]));
   }
 
   // --- Raum ---
   private renderRoom() {
     const p = this.p;
-    if (p.isCustomProject) {
+    if (p.canEditContour) {
       const update = (patch: Partial<RoomConfig>) => p.setRoomConfig({ ...cloneRoomConfig(p.roomConfig), ...patch });
       this.body.append(section('Grundriss', [
         h('div', { class: 'kv' },
@@ -168,10 +242,8 @@ export class LeftPanel {
           h('span', null, 'Türen und Fenster'), h('b', null, p.room.openings.length),
         ),
         h('button', { class: 'btn primary', onclick: this.editProjectRoom }, 'Raum bearbeiten'),
-        selectField('Boden', p.roomConfig.floor.finish, [
-          { value: 'oak', label: 'Dielen geölt' }, { value: 'paintedRed', label: 'Dielen rotbraun lackiert' },
-        ], (v) => update({ floor: { finish: v as RoomConfig['floor']['finish'], wear: 0 } })),
       ]));
+      this.body.append(this.surfaceSection(), constructionControls(p));
       if (p.room.openings.length) this.body.append(section('Fenster & Türen', [
         p.room.openings.some((op) => op.id === 'window') ? toggleField('Fenster öffnen', p.settings.openWindowInner, (v) => p.setSettings({ openWindowInner: v })) : null,
         p.room.openings.some((op) => op.id === 'entryDoor') ? toggleField('Türen öffnen', p.settings.openEntryDoor, (v) => p.setSettings({ openEntryDoor: v })) : null,
@@ -215,15 +287,14 @@ export class LeftPanel {
       h('p', { class: 'muted small' }, 'Ursprung oben links an der Balkonseite. x nach rechts, y nach unten. Rechts die resultierende Wandlänge zum nächsten Punkt.'),
       h('div', { class: 'poly-row head' }, h('span'), h('span', { class: 'muted small' }, 'x'), h('span', { class: 'muted small' }, 'y'), h('span', { class: 'muted small' }, 'Wand')),
       pts,
-      selectField('Boden', cfg.floor.finish, [{ value: 'paintedRed', label: 'Dielen rotbraun lackiert (abgenutzt)' }, { value: 'oak', label: 'Dielen geölt' }], (v) => set((c) => { c.floor.finish = v as RoomConfig['floor']['finish']; })),
-      numberField('Lack abgeblättert (0–1)', cfg.floor.wear, '', { min: 0, max: 1, step: 0.05, slider: true, onChange: (v) => set((c) => { c.floor.wear = v; }) }),
       cmField('Deckenhöhe', (c) => c.ceilingHeight, (c, v) => { c.ceilingHeight = v; }, { min: 2, max: 4 }),
       h('div', { class: 'grid2' },
         cmField('Außenwand', (c) => c.wallThickness.exterior, (c, v) => { c.wallThickness.exterior = v; }, { min: 0.05, max: 0.8, assumption: true }),
         cmField('Innenwand', (c) => c.wallThickness.interior, (c, v) => { c.wallThickness.interior = v; }, { min: 0.05, max: 0.5, assumption: true }),
       ),
-      h('button', { class: 'btn', onclick: () => { if (confirm('Raumgeometrie auf das ursprüngliche Aufmaß zurücksetzen?')) p.resetRoom(cloneRoomConfig(DEFAULT_ROOM)); } }, 'Auf Aufmaß zurücksetzen'),
+      cfg.name === DEFAULT_ROOM.name ? h('button', { class: 'btn', onclick: () => { if (confirm('Geometrie auf den Beispielgrundriss zurücksetzen?')) p.resetRoom(cloneRoomConfig(DEFAULT_ROOM)); } }, 'Beispielgeometrie zurücksetzen') : null,
     ], { open: false }));
+    this.body.append(this.surfaceSection(), constructionControls(p));
 
     // Fensterwand
     const kindLabel = { wall: 'Wand', window: 'Fenster', balconyDoor: 'Balkontür' } as const;
@@ -300,22 +371,22 @@ export class LeftPanel {
       numberField('Schnitthöhe', s.sectionHeight, 'cm', { min: 0.2, max: 3, step: 0.01, slider: true, onInput: (v) => p.setSettings({ sectionHeight: v }), onChange: (v) => p.setSettings({ sectionHeight: v }) }),
     ], { open: false }));
 
-    // Standort & Umgebung (OSM: Schnellerstraße 62, 12439 Berlin)
-    const ex = { street: true, streetWidth: 1300, sidewalkNear: 610, opposite: true, roomOffset: 1020, storeyHeight: 330, oppositeLevels: 5, extraLevels: 0, roofHeight: 350, ...(cfg.exterior ?? {}) };
+    // Standort und modellierte Umgebung
+    const ex = { ...DEFAULT_EXTERIOR, ...cfg.exterior };
     const setEx = (k: keyof typeof ex, v: number | boolean) => set((c) => { c.exterior = { ...ex, ...(c.exterior ?? {}), [k]: v }; });
     this.body.append(section('Standort & Umgebung', [
-      h('p', { class: 'muted small' }, 'Schnellerstraße 62, 12439 Berlin-Niederschöneweide, 4. OG. Grundrisse und Lage aus OpenStreetMap (© OSM-Mitwirkende, ODbL); mit A markierte Werte sind geschätzt.'),
-      numberField('Balkonseite zeigt nach', cfg.orientation.balconyAzimuth, 'deg', { min: 0, max: 359, step: 0.1, hint: 'aus OSM-Gebäudeumriss: Fassadennormale 18,6° (NNO), Richtung Spree', onChange: (v) => set((c) => { c.orientation.balconyAzimuth = v; }) }),
+      h('p', { class: 'muted small' }, 'Die modellierte Umgebung veranschaulicht die Verschattung. Mit A markierte Werte sind Annahmen.'),
+      numberField('Balkonseite zeigt nach', cfg.orientation.balconyAzimuth, 'deg', { min: 0, max: 359, step: 0.1, onChange: (v) => set((c) => { c.orientation.balconyAzimuth = v; }) }),
       numberField('Breitengrad', cfg.orientation.latitude, 'deg', { min: 35, max: 60, step: 0.0001, onChange: (v) => set((c) => { c.orientation.latitude = v; }) }),
-      numberField('Längengrad', cfg.orientation.longitude ?? 13.5251, 'deg', { min: -20, max: 40, step: 0.0001, onChange: (v) => set((c) => { c.orientation.longitude = v; }) }),
-      numberField('Fußboden über Straße', cfg.floorLevelAboveGround / 100, 'cm', { min: 0, max: 40, step: 0.1, assumption: true, hint: '4. OG Altbau: Hochparterre + 4 × ca. 3,3 m', onChange: (v) => set((c) => { c.floorLevelAboveGround = Math.round(v * 100); }) }),
-      numberField('Zimmermitte ab Ostende der Fassade', ex.roomOffset / 100, 'cm', { min: 0, max: 20.4, step: 0.1, assumption: true, hint: 'Lage des Zimmers in der 20,4 m breiten Straßenfassade von Nr. 62', onChange: (v) => setEx('roomOffset', Math.round(v * 100)) }),
-      numberField('Geschosse gegenüber', ex.oppositeLevels, '', { min: 1, max: 10, step: 1, assumption: true, hint: 'vor Ort ca. 5 + Dach; OSM nennt 3–4 + Dach', onChange: (v) => setEx('oppositeLevels', Math.round(v)) }),
+      numberField('Längengrad', cfg.orientation.longitude ?? 10, 'deg', { min: -180, max: 180, step: 0.0001, onChange: (v) => set((c) => { c.orientation.longitude = v; }) }),
+      numberField('Fußboden über Straße', cfg.floorLevelAboveGround / 100, 'cm', { min: 0, max: 40, step: 0.1, assumption: true, onChange: (v) => set((c) => { c.floorLevelAboveGround = Math.round(v * 100); }) }),
+      numberField('Zimmermitte ab Fassadenkante', ex.roomOffset / 100, 'cm', { min: 0, max: 24, step: 0.1, assumption: true, onChange: (v) => setEx('roomOffset', Math.round(v * 100)) }),
+      numberField('Geschosse gegenüber', ex.oppositeLevels ?? 4, '', { min: 1, max: 10, step: 1, assumption: true, onChange: (v) => setEx('oppositeLevels', Math.round(v)) }),
       numberField('Geschosshöhe (Umgebung)', ex.storeyHeight / 100, 'cm', { min: 2.5, max: 4.5, step: 0.05, assumption: true, onChange: (v) => setEx('storeyHeight', Math.round(v * 100)) }),
       numberField('Dachgeschoss-Höhe', ex.roofHeight / 100, 'cm', { min: 0, max: 8, step: 0.1, assumption: true, onChange: (v) => setEx('roofHeight', Math.round(v * 100)) }),
-      numberField('Zusatzgeschosse Nachbarhäuser', ex.extraLevels, '', { min: 0, max: 4, step: 1, assumption: true, hint: 'zu den OSM-Angaben für die Häuser links/rechts (Nr. 61, 63 …)', onChange: (v) => setEx('extraLevels', Math.round(v)) }),
+      numberField('Zusatzgeschosse Nachbarhäuser', ex.extraLevels, '', { min: 0, max: 4, step: 1, assumption: true, onChange: (v) => setEx('extraLevels', Math.round(v)) }),
       numberField('Gehweg (unsere Seite)', ex.sidewalkNear / 100, 'cm', { min: 1, max: 12, step: 0.1, assumption: true, onChange: (v) => setEx('sidewalkNear', Math.round(v * 100)) }),
-      numberField('Fahrbahn inkl. Parkstreifen', ex.streetWidth / 100, 'cm', { min: 4, max: 25, step: 0.1, assumption: true, hint: 'Straßenmitte laut OSM 12,6 m vor der Fassade; Häuser gegenüber ab ca. 21,4 m', onChange: (v) => setEx('streetWidth', Math.round(v * 100)) }),
+      numberField('Fahrbahn inkl. Parkstreifen', ex.streetWidth / 100, 'cm', { min: 4, max: 25, step: 0.1, assumption: true, onChange: (v) => setEx('streetWidth', Math.round(v * 100)) }),
       toggleField('Außenwelt anzeigen', ex.street, (v) => setEx('street', v)),
     ], { open: false }));
 
@@ -381,7 +452,7 @@ export class LeftPanel {
       const t = (x: number | null) => (x === null ? '–' : fmtHour(x));
       let direct: string;
       if (si.altitude <= 0) direct = 'keine – Sonne unter dem Horizont';
-      else if (si.facing <= 0.01) direct = p.isCustomProject ? 'keine direkte Einstrahlung durch die Fenster' : 'keine – Sonne steht hinter dem Haus (Fassade zeigt nach NNO)';
+      else if (si.facing <= 0.01) direct = 'keine direkte Einstrahlung durch die Fenster';
       else if (si.direct <= 0.001) direct = 'keine – verdeckt durch die Häuser gegenüber / nebenan';
       else if (si.inside <= 0.001) direct = 'keine – Sonne erreicht die Fassade, Balkon-Seitenwand / -dach verschatten die Fenster';
       else if (si.inside < 0.999) direct = `teilweise – ${Math.round(si.inside * 100)} % der Fensterfläche${si.direct < 0.999 ? ' (Rest: Häuser gegenüber/nebenan' + (si.inside < si.direct ? ', Balkon' : '') + ')' : ' (Rest: Balkon)'}`;
@@ -393,7 +464,7 @@ export class LeftPanel {
         h('div', { class: 'kv' }, h('span', null, 'Aufgang / Untergang'), h('b', null, `${t(si.rise)} / ${t(si.set)}`)),
         h('div', { class: 'kv' }, h('span', null, 'Bürgerl. Dämmerung'), h('b', null, `${t(si.dawn)} / ${t(si.dusk)}`)),
         h('div', { class: 'kv' }, h('span', null, 'Direkte Sonne im Zimmer'), h('b', null, direct)),
-        h('div', { class: 'kv' }, h('span', null, 'Sichtbarer Himmel'), h('b', null, `${Math.round(si.skyView * 100)} %${p.isCustomProject ? '' : ' (Straßenschlucht + Balkondach)'}`)),
+        h('div', { class: 'kv' }, h('span', null, 'Sichtbarer Himmel'), h('b', null, `${Math.round(si.skyView * 100)} %${p.roomConfig.exterior || p.roomConfig.balcony.roofed ? ' (Außenbebauung und Balkon)' : ''}`)),
       );
     };
     this.timeUnsub?.();
@@ -405,7 +476,7 @@ export class LeftPanel {
     const preset = (label: string, m: number, d: number, hour: number) => h('button', { class: 'chip', onclick: () => go({ dayOfYear: day(m, d), hour }) }, label);
     const speeds = [['20', '20 s'], ['60', '1 min'], ['180', '3 min'], ['600', '10 min']];
     refresh();
-    return section(p.isCustomProject ? 'Tageslicht' : 'Tageslicht · Schnellerstr. 62, 4. OG', [
+    return section('Tageslicht', [
       clock,
       slider,
       h('div', { class: 'field' }, h('label', { class: 'field-label' }, 'Datum'), date),
@@ -421,9 +492,7 @@ export class LeftPanel {
       h('div', { class: 'row-btns' }, playBtn),
       selectField('Zeitraffer: 24 Stunden in', String(s.timelapseSeconds), speeds.map(([v, l]) => ({ value: v, label: l })), (v) => p.setSettings({ timelapseSeconds: Number(v) })),
       toggleField('Zeitraffer in Schleife', s.timelapseLoop, (v) => p.setSettings({ timelapseLoop: v })),
-      h('p', { class: 'muted small' }, p.isCustomProject
-        ? 'Region, Zeitzone und Ausrichtung stellst du optional im Bereich Raum ein. Ohne Angabe gilt Mitteleuropa (MEZ/MESZ).'
-        : 'Sonnenstand nach NOAA für 52,4527° N / 13,5251° O, Ortszeit mit automatischer Sommerzeit. Gebäude, Balkondach und Seitenwände verschatten die Fenster.'),
+      h('p', { class: 'muted small' }, 'Region, Zeitzone und Ausrichtung stellst du im Bereich Raum ein. Eingetragene Nachbargebäude und Balkone beeinflussen die Verschattung.'),
     ]);
   }
   private timeUnsub: (() => void) | null = null;

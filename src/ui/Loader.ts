@@ -36,7 +36,9 @@ export class Loader {
 
   /** Fortschritt (0…1) und Text setzen und den Browser einmal zeichnen lassen */
   async step(progress: number, label: string) {
-    this.bar.style.width = `${Math.round(Math.max(0.05, Math.min(1, progress)) * 100)}%`;
+    const percent = String(Math.round(Math.max(0.05, Math.min(1, progress)) * 100));
+    this.bar.style.width = `${percent}%`;
+    this.bar.parentElement?.setAttribute('aria-valuenow', percent);
     this.text.textContent = label;
     // zwei Frames: einer zum Übernehmen der Änderung, einer zum Zeichnen
     await nextFrame();

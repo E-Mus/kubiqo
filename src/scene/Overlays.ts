@@ -122,7 +122,8 @@ export class Overlays {
       g.visible = !h;
       g.traverse((o) => { if (o instanceof CSS2DObject) o.visible = !h; });
     };
-    for (const g of [this.collisions, this.zones, this.heat, this.paths, this.sight, this.dims]) hide(g, this.fp || this.transformPreview);
+    for (const g of [this.collisions, this.zones, this.heat, this.paths, this.sight]) hide(g, this.fp || this.transformPreview);
+    hide(this.dims, this.fp);
     hide(this.beam, this.transformPreview || (this.fp && !this.cinema));
     if (this.fp) this.beam.traverse((o) => { if (o instanceof CSS2DObject) o.visible = false; });
   }

@@ -136,13 +136,14 @@ export class Viewport {
   }
 
   /** Composer mit GTAO (Hilfsgeometrie/Glas ausgenommen), optional Schärfentiefe */
-  private makeComposer(camera: THREE.Camera, w: number, h: number, o: { samples?: number; pixelRatio?: number; aoSamples?: number; dof?: { focus: number; aperture: number; maxblur: number } | null; ao?: boolean } = {}) {
+  private makeComposer(camera: THREE.Camera, w: number, h: number, o: { samples?: number; pixelRatio?: number; aoSamples?: number; dof?: { focus: number; aperture: number; maxblur: number } | null; ao?: boolean; scene?: THREE.Scene } = {}) {
+    const scene = o.scene ?? this.scene;
     const rt = new THREE.WebGLRenderTarget(w, h, { samples: o.samples ?? 2, type: THREE.HalfFloatType });
     const composer = new EffectComposer(this.renderer, rt);
     composer.setPixelRatio(o.pixelRatio ?? this.renderer.getPixelRatio());
     composer.setSize(w, h);
-    composer.addPass(new RenderPass(this.scene, camera));
-    const gtao = o.ao === false ? null : new GTAOPass(this.scene, camera, w, h);
+    composer.addPass(new RenderPass(scene, camera));
+    const gtao = o.ao === false ? null : new GTAOPass(scene, camera, w, h);
     if (gtao) {
       gtao.blendIntensity = 0.9;
       gtao.updateGtaoMaterial({ radius: 0.3, distanceExponent: 1.4, thickness: 1.2, scale: 1.1, samples: o.aoSamples ?? 12, distanceFallOff: 1, screenSpaceRadius: false });
@@ -152,7 +153,7 @@ export class Viewport {
       const orig = g._overrideVisibility.bind(gtao);
       g._overrideVisibility = () => {
         orig();
-        this.scene.traverseVisible((object) => {
+        scene.traverseVisible((object) => {
           const m = (object as THREE.Mesh).material as THREE.Material | undefined;
           if (object.userData.noAO || (m && !Array.isArray(m) && (m.transparent || !m.colorWrite))) {
             object.visible = false;
@@ -162,7 +163,7 @@ export class Viewport {
       };
       composer.addPass(gtao);
     }
-    if (o.dof) composer.addPass(new BokehPass(this.scene, camera, o.dof));
+    if (o.dof) composer.addPass(new BokehPass(scene, camera, o.dof));
     composer.addPass(new OutputPass());
     return { composer, gtao };
   }
@@ -171,19 +172,28 @@ export class Viewport {
    * Präsentations-Rendering in fester Auflösung ohne UI (nur 3D-Szene).
    * Gibt ein PNG/JPEG-Data-URL zurück; die Bildschirmgröße wird danach wiederhergestellt.
    */
-  renderShot(camera: THREE.Camera, w: number, h: number, o: { dof?: { focus: number; aperture: number; maxblur: number } | null; ao?: boolean; type?: string; quality?: number } = {}) {
+  renderShot(camera: THREE.Camera, w: number, h: number, o: {
+    dof?: { focus: number; aperture: number; maxblur: number } | null;
+    ao?: boolean; type?: string; quality?: number; scene?: THREE.Scene; samples?: number; exposure?: number;
+  } = {}) {
     const r = this.renderer;
     const prevPR = r.getPixelRatio();
     const prev = r.getSize(new THREE.Vector2());
-    r.setPixelRatio(1);
-    r.setSize(w, h, false);
-    const { composer } = this.makeComposer(camera, w, h, { samples: 8, pixelRatio: 1, aoSamples: 24, dof: o.dof ?? null, ao: o.ao ?? this.aoEnabled });
+    const prevExposure = r.toneMappingExposure;
+    let composer: EffectComposer | undefined;
     try {
+      r.setPixelRatio(1);
+      r.setSize(w, h, false);
+      r.toneMappingExposure = o.exposure ?? prevExposure;
+      ({ composer } = this.makeComposer(camera, w, h, {
+        samples: o.samples ?? 8, pixelRatio: 1, aoSamples: 24, dof: o.dof ?? null, ao: o.ao ?? this.aoEnabled, scene: o.scene,
+      }));
       r.shadowMap.needsUpdate = true;
       composer.render();
       return r.domElement.toDataURL(o.type ?? 'image/png', o.quality ?? 0.92);
     } finally {
-      disposeComposer(composer);
+      if (composer) disposeComposer(composer);
+      r.toneMappingExposure = prevExposure;
       r.setPixelRatio(prevPR);
       r.setSize(prev.x, prev.y, false);
       this.invalidateShadows();
@@ -261,7 +271,7 @@ export class Viewport {
     this.lightingKey = key;
     this.invalidateShadows();
     const o = room.config.orientation;
-    const sp = sunPositionAt(s.dayOfYear, s.hour, o.latitude, o.longitude ?? 13.5251, s.year ?? 2026, zoneOf(o));
+    const sp = sunPositionAt(s.dayOfYear, s.hour, o.latitude, o.longitude ?? 10, s.year ?? 2026, zoneOf(o));
     const { azimuth, altitude } = sp;
     const [dx, dz] = compassToWorld(azimuth, o.balconyAzimuth);
     const altR = (altitude * Math.PI) / 180;

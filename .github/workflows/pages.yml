@@ -28,9 +28,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check:legal
+      - run: npm run check
       - run: npm run build
       - run: npm run validate:projects
       - run: npm run validate:furniture
+      - run: npm run validate -- --baseline scripts/layout-error-baseline.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

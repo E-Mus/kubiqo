@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { V2, V3, ViewMode } from '../core/types';
-import { pointInPolygon, signedDistToPolygon } from '../core/math2d';
+import { add, mul, pointInPolygon, signedDistToPolygon } from '../core/math2d';
 import type { ResolvedRoom } from '../config/room';
 
 const WALK_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight']);
@@ -91,7 +91,7 @@ export class CameraRig {
   }
 
   private updateOrtho() {
-    const h = this.getRoom().config.layout === 'custom' ? Math.max(this.orthoHeight, this.orthoWidth / this.aspect) : this.orthoHeight;
+    const h = Math.max(this.orthoHeight, this.orthoWidth / this.aspect);
     const hh = h / 2;
     this.ortho.left = -hh * this.aspect;
     this.ortho.right = hh * this.aspect;
@@ -103,7 +103,7 @@ export class CameraRig {
   private center(): THREE.Vector3 {
     const room = this.getRoom();
     const b = room.bounds;
-    return new THREE.Vector3((b.minX + b.maxX) / 2, room.config.layout === 'custom' ? room.height * 0.35 : 0.9, (b.minZ + b.maxZ) / 2);
+    return new THREE.Vector3((b.minX + b.maxX) / 2, room.height * 0.35, (b.minZ + b.maxZ) / 2);
   }
 
   private makeOrbit(cam: THREE.Camera, target: THREE.Vector3, rotate: boolean) {
@@ -116,7 +116,7 @@ export class CameraRig {
     o.screenSpacePanning = true;
     o.maxPolarAngle = Math.PI * 0.495;
     o.minDistance = 0.4;
-    o.maxDistance = this.getRoom().config.layout === 'custom' ? Math.max(30, cam.position.distanceTo(target) * 2.5) : 30;
+    o.maxDistance = Math.max(30, cam.position.distanceTo(target) * 2.5);
     o.zoomToCursor = true;
     o.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
     if (!rotate) o.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
@@ -133,25 +133,23 @@ export class CameraRig {
     const room = this.getRoom();
     const b = room.bounds;
     const width = b.maxX - b.minX, depth = b.maxZ - b.minZ;
-    const span = Math.max(width, depth);
-    const custom = room.config.layout === 'custom';
     if (mode === 'perspective') {
       this.persp.fov = 48;
       this.persp.updateProjectionMatrix();
       if (opts.eye) this.persp.position.set(...opts.eye);
-      else if (custom) {
+      else if (prev !== 'perspective' || this.persp.position.lengthSq() === 0) {
         const radius = Math.hypot(width, depth, room.height * 1.3) / 2;
         const tan = Math.tan(24 * Math.PI / 180) * Math.max(0.25, Math.min(1, this.aspect));
         const offset = new THREE.Vector3(0.55, 0.85, 1).setLength(radius / tan * 1.06);
         this.persp.position.copy(c).add(offset);
-      } else if (prev !== 'perspective') this.persp.position.set(c.x + 2.9, 5.4, c.z + 6.3);
+      }
       this.persp.up.set(0, 1, 0);
       this.makeOrbit(this.persp, opts.target ? new THREE.Vector3(...opts.target) : c, true);
     } else if (mode === 'top') {
       this.ortho.up.set(0, 0, -1);
       this.ortho.position.set(c.x, 20, c.z);
       this.ortho.lookAt(c.x, 0, c.z);
-      this.orthoHeight = (custom ? depth : span) * 1.18;
+      this.orthoHeight = depth * 1.18;
       this.orthoWidth = width * 1.18;
       this.ortho.zoom = 1;
       this.updateOrtho();
@@ -161,7 +159,7 @@ export class CameraRig {
       const d = new THREE.Vector3(1, 0.95, 1.15).normalize().multiplyScalar(20);
       this.ortho.position.copy(c).add(d);
       this.ortho.lookAt(c);
-      this.orthoHeight = custom ? ((width + depth) * 0.42 + room.height * 0.82) * 1.18 : span * 1.25;
+      this.orthoHeight = ((width + depth) * 0.42 + room.height * 0.82) * 1.18;
       this.orthoWidth = (width + depth) * 0.78 * 1.18;
       this.ortho.zoom = 1;
       this.updateOrtho();
@@ -172,10 +170,13 @@ export class CameraRig {
       this.orbit?.dispose();
       this.orbit = null;
       this.persp.up.set(0, 1, 0);
-      // Im L-Grundriss bleibt die linke Seite über die volle Raumtiefe frei von Aussparungen.
-      const x = custom ? b.minX + Math.min(width / 2, 0.5) : c.x;
-      const eye = opts.eye ?? [x, this.eyeHeight, b.maxZ - (custom ? Math.min(depth / 2, 0.5) : 0.9)];
-      const target = opts.target ?? [x, 1.2, b.minZ];
+      const entry = room.openings.find((opening) => opening.id === 'entryDoor');
+      const start = entry ? add(entry.center, mul(room.segments[entry.segment].normal, 0.5)) : [c.x, c.z] as V2;
+      const inside = signedDistToPolygon(start, room.polygon) > 0.18 ? start
+        : room.segments.map((seg) => add(add(seg.a, mul(seg.dir, seg.length / 2)), mul(seg.normal, 0.3)))
+          .find((point) => signedDistToPolygon(point, room.polygon) > 0.18) ?? start;
+      const eye = opts.eye ?? [inside[0], this.eyeHeight, inside[1]];
+      const target = opts.target ?? [c.x, 1.2, Math.abs(inside[1] - c.z) > 0.1 ? c.z : b.minZ];
       this.persp.position.set(...eye);
       this.persp.fov = opts.fov ?? (mode === 'bed' ? 70 : 62);
       this.persp.updateProjectionMatrix();

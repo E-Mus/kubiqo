@@ -10,12 +10,16 @@
     "check": "tsc --noEmit",
     "validate": "node --import tsx scripts/validate-layouts.ts",
     "validate:projects": "node --import tsx scripts/validate-projects.ts",
+    "validate:placement": "node --import tsx scripts/validate-placement.ts",
+    "validate:generator": "node --import tsx scripts/validate-generator.ts",
+    "validate:report": "node --import tsx scripts/validate-report.ts",
+    "validate:editing": "node --import tsx scripts/validate-editing.ts",
     "validate:furniture": "node --import tsx scripts/validate-furniture.ts",
-    "project:olli": "node --import tsx scripts/export-olli.ts",
-    "check:legal": "node --import tsx scripts/check-legal.ts",
-    "plate": "tsx scripts/plate-calc.ts"
+    "project:demo": "node --import tsx scripts/export-demo.ts",
+    "check:legal": "node --import tsx scripts/check-legal.ts"
   },
   "dependencies": {
+    "jspdf": "4.2.1",
     "three": "^0.180.0"
   },
   "devDependencies": {

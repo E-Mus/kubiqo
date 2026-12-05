@@ -5,9 +5,10 @@
 import * as THREE from 'three';
 import { SITE_BUILDINGS } from '../config/siteData';
 import type { V2 } from '../core/types';
-import { add, mul } from '../core/math2d';
-import { isConvexCorner, miterPoint, type Leaf, type Opening, type ResolvedRoom, type Segment } from '../config/room';
+import { add, mul, signedArea } from '../core/math2d';
+import { DEFAULT_EXTERIOR, isConvexCorner, isRoomColor, miterPoint, type Leaf, type Opening, type ResolvedRoom, type Segment } from '../config/room';
 import type { MaterialLibrary } from '../render/materials';
+import { ceilingAt, ceilingPlanes, ceilingProfile, planeHeight, roofFacet, type ResolvedFixture } from './construction';
 
 export interface WallView {
   index: number;
@@ -25,12 +26,22 @@ export interface LeafView {
   target: number;
 }
 
+export function positionLeaf(view: LeafView, amount: number) {
+  const { leaf, pivot, closedRot } = view;
+  const dx = (leaf.slide?.[0] ?? 0) * amount;
+  const dz = (leaf.slide?.[1] ?? 0) * amount;
+  pivot.position.set(leaf.hinge[0] + dx, leaf.yMin, leaf.hinge[1] + dz);
+  pivot.rotation.set((leaf.tiltAngle ?? 0) * amount, closedRot + leaf.sign * leaf.openAngle * amount, 0, 'YXZ');
+}
+
 export interface RoomView {
   group: THREE.Group;
   walls: WallView[];
   floor: THREE.Mesh;
   ceiling: THREE.Mesh;
+  fixtures: THREE.Group;
   ground: THREE.Mesh;
+  balcony: THREE.Group | null;
   /** Außenwelt (Fassade, Straße, Häuser) – nur aus Ich-Perspektiven sichtbar */
   exterior: THREE.Object3D | null;
   /** Gebäude der Umgebung als Prismen (für die Verschattung der direkten Sonne) */
@@ -49,10 +60,35 @@ const shapeFromPlan = (pts: V2[]) => {
   return s;
 };
 
+function slopedCeiling(room: ResolvedRoom) {
+  const contour = room.polygon.map(([x, z]) => new THREE.Vector2(x, z));
+  const indices = THREE.ShapeUtils.triangulateShape(contour, []);
+  const planes = ceilingPlanes(room);
+  const positions: number[] = [];
+  for (const triangle of indices) {
+    const footprint = triangle.map((index) => room.polygon[index]);
+    for (const plane of planes) {
+      const patch = roofFacet(footprint, plane, planes);
+      if (Math.abs(signedArea(patch)) < 1e-8) continue;
+      if (signedArea(patch) < 0) patch.reverse();
+      for (let index = 1; index < patch.length - 1; index++) {
+        for (const point of [patch[0], patch[index], patch[index + 1]]) {
+          positions.push(point[0], planeHeight(plane, point), point[1]);
+        }
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 export function buildRoom(room: ResolvedRoom, mats: MaterialLibrary): RoomView {
   const group = new THREE.Group();
   group.name = 'Raum';
   const H = room.height;
+  const surfaces = room.config.surfaces;
 
   // --- Boden ---
   const floorGeo = new THREE.ShapeGeometry(shapeFromPlan(room.polygon));
@@ -66,9 +102,13 @@ export function buildRoom(room: ResolvedRoom, mats: MaterialLibrary): RoomView {
   // --- Decke ---
   const ceilShape = new THREE.Shape();
   room.polygon.forEach((p, i) => (i ? ceilShape.lineTo(p[0], p[1]) : ceilShape.moveTo(p[0], p[1])));
-  const ceiling = new THREE.Mesh(new THREE.ShapeGeometry(ceilShape), mats.get('ceiling'));
-  ceiling.rotation.x = Math.PI / 2;
-  ceiling.position.y = H;
+  const ceilingMaterial = (mats.get('ceiling') as THREE.MeshStandardMaterial).clone();
+  if (!mats.white && isRoomColor(surfaces?.ceilingColor)) ceilingMaterial.color.set(surfaces.ceilingColor);
+  const ceiling = new THREE.Mesh(room.roofPlanes.length ? slopedCeiling(room) : new THREE.ShapeGeometry(ceilShape), ceilingMaterial);
+  if (!room.roofPlanes.length) {
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.position.y = H;
+  }
   ceiling.receiveShadow = true;
   ceiling.name = 'Decke';
   ceiling.userData.surface = 'ceiling';
@@ -95,13 +135,31 @@ export function buildRoom(room: ResolvedRoom, mats: MaterialLibrary): RoomView {
     const wg = new THREE.Group();
     wg.name = `Wand ${i + 1}: ${seg.label}`;
     const mat = baseWall.clone();
+    if (!mats.white) {
+      const accent = surfaces?.wallAccents?.[i];
+      const color = isRoomColor(accent) ? accent : surfaces?.wallColor;
+      if (isRoomColor(color)) mat.color.set(color);
+    }
     const ops = room.openings.filter((o) => o.segment === i);
-    const mesh = new THREE.Mesh(wallGeometry(seg, H, ops), mat);
+    const recesses = room.fixtures.filter((fixture) => fixture.recess?.wall === i);
+    const cutouts = [...ops, ...recesses.map(({ recess, y, height }) => ({
+      start: recess!.start, end: recess!.end, sill: y, top: y + height,
+    }))];
+    const mesh = new THREE.Mesh(wallGeometry(seg, room, cutouts), mat);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.userData.surface = 'wall';
     mesh.userData.wall = i;
     wg.add(mesh);
+    if (surfaces?.baseboards) addBaseboards(wg, seg, cutouts, mat);
+    for (const fixture of recesses) {
+      const { recess, y, height, depth } = fixture;
+      const back = wallBox(seg, recess!.start, recess!.end, y, y + height, -seg.thickness, -depth, mat);
+      back.name = fixture.label;
+      back.userData.surface = 'wall';
+      back.userData.wall = i;
+      wg.add(back);
+    }
 
     // Gehrungsfüller an konvexen Ecken (am Segmentanfang)
     const prev = room.segments[(i - 1 + room.segments.length) % room.segments.length];
@@ -109,7 +167,7 @@ export function buildRoom(room: ResolvedRoom, mats: MaterialLibrary): RoomView {
       const m = miterPoint(prev, seg);
       if (m) {
         const pts: V2[] = [seg.a, add(seg.a, mul(prev.normal, -prev.thickness)), m, add(seg.a, mul(seg.normal, -seg.thickness))];
-        const geo = new THREE.ExtrudeGeometry(shapeFromPlan(pts), { depth: H, bevelEnabled: false });
+        const geo = new THREE.ExtrudeGeometry(shapeFromPlan(pts), { depth: ceilingAt(room, seg.a), bevelEnabled: false });
         const filler = new THREE.Mesh(geo, mat);
         filler.rotation.x = -Math.PI / 2;
         filler.castShadow = true;
@@ -122,7 +180,7 @@ export function buildRoom(room: ResolvedRoom, mats: MaterialLibrary): RoomView {
     walls.push({ index: i, segment: seg, group: wg, material: mat, mode: 'solid' });
 
     for (const op of ops) {
-      const og = buildOpening(op, seg, room, mats, leaves);
+      const og = buildOpening(op, seg, mats, leaves);
       og.userData.opening = op.id;
       wg.add(og);
       if (op.id !== 'entryDoor') {
@@ -138,6 +196,13 @@ export function buildRoom(room: ResolvedRoom, mats: MaterialLibrary): RoomView {
       }
     }
   });
+
+  const fixtures = new THREE.Group();
+  fixtures.name = 'Feste Bauteile';
+  for (const fixture of room.fixtures) {
+    if (!fixture.recess) fixtures.add(buildFixture(fixture, mats));
+  }
+  group.add(fixtures);
 
   // --- Balkon ---
   const bal = buildBalcony(room, mats);
@@ -173,7 +238,9 @@ export function buildRoom(room: ResolvedRoom, mats: MaterialLibrary): RoomView {
     walls,
     floor,
     ceiling,
+    fixtures,
     ground,
+    balcony: bal,
     exterior: ext,
     occluders: (ext?.userData.occluders as Occluder[] | undefined) ?? [],
     nearOccluders,
@@ -185,13 +252,37 @@ export function buildRoom(room: ResolvedRoom, mats: MaterialLibrary): RoomView {
         if (m.geometry) m.geometry.dispose();
       });
       for (const w of walls) w.material.dispose();
+      ceilingMaterial.dispose();
       roof.material.dispose();
     },
   };
 }
 
+type WallCutout = Pick<Opening, 'sill' | 'start' | 'end' | 'top'> & Partial<Pick<Opening, 'id'>>;
+
+function addBaseboards(group: THREE.Group, seg: Segment, openings: WallCutout[], material: THREE.Material) {
+  const height = 0.06;
+  const floorOpenings = openings.filter((opening) => opening.sill < height)
+    .sort((a, b) => a.start - b.start);
+  const addLength = (start: number, end: number) => {
+    if (end - start < 0.005) return;
+    const piece = wallBox(seg, start, end, 0, height, 0, 0.015, material);
+    piece.name = 'Sockelleiste';
+    piece.userData.surface = 'wall';
+    piece.userData.wall = seg.index;
+    group.add(piece);
+  };
+  let start = 0;
+  for (const opening of floorOpenings) {
+    const casing = opening.id === 'entryDoor' ? 0.06 : 0;
+    addLength(start, Math.max(start, opening.start - casing));
+    start = Math.min(seg.length, Math.max(start, opening.end + casing));
+  }
+  addLength(start, seg.length);
+}
+
 /** Wand als extrudierte Kontur mit Aussparungen. Lokales System: x entlang Wand, y hoch, z = Innennormale */
-function wallGeometry(seg: Segment, H: number, ops: Opening[]) {
+function wallGeometry(seg: Segment, room: ResolvedRoom, ops: WallCutout[]) {
   const L = seg.length;
   const floorOps = ops.filter((o) => o.sill <= 0.001).sort((a, b) => a.start - b.start);
   const raised = ops.filter((o) => o.sill > 0.001);
@@ -204,8 +295,7 @@ function wallGeometry(seg: Segment, H: number, ops: Opening[]) {
     outline.lineTo(o.end, 0);
   }
   outline.lineTo(L, 0);
-  outline.lineTo(L, H);
-  outline.lineTo(0, H);
+  for (const { t, height } of ceilingProfile(room, seg.a, seg.b).reverse()) outline.lineTo(t * L, height);
   outline.closePath();
   for (const o of raised) {
     const h = new THREE.Path();
@@ -228,6 +318,38 @@ function wallGeometry(seg: Segment, H: number, ops: Opening[]) {
   return geo;
 }
 
+function buildFixture(fixture: ResolvedFixture, mats: MaterialLibrary) {
+  const { kind, width, depth, height, x, y, z, rot } = fixture;
+  const group = new THREE.Group();
+  group.name = fixture.label;
+  group.position.set(x, y, z);
+  group.rotation.y = rot;
+  const part = (w: number, h: number, d: number, material: string, dx: number, dy: number, dz = 0) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mats.get(material));
+    mesh.position.set(dx, dy, dz);
+    mesh.castShadow = fixture.solid;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  };
+  if (kind === 'radiator') {
+    const sections = Math.min(20, Math.max(2, Math.round(width / 0.06)));
+    const pitch = width / sections;
+    part(width, height * 0.8, depth * 0.52, 'whiteMetal', 0, height / 2);
+    for (let index = 0; index < sections; index++) {
+      part(pitch * 0.7, height, depth, 'whiteMetal', pitch * (index + 0.5) - width / 2, height / 2);
+    }
+  } else {
+    part(width, height, depth, fixture.solid ? 'wall' : 'ceramic', 0, height / 2);
+    if (kind === 'socket') {
+      for (const offset of [-0.12, 0.12]) part(width * 0.09, height * 0.09, 0.001, 'blackMetal', offset * width, height / 2, depth / 2);
+    } else if (kind === 'switch') {
+      part(width * 0.6, height * 0.65, 0.006, 'whiteMetal', 0, height / 2, depth / 2);
+    }
+  }
+  group.userData.noPick = true;
+  return group;
+}
+
 /** Hilfsfunktion: Quader im Wand-Koordinatensystem (u entlang Wand, y, w = Innennormale) */
 function wallBox(seg: Segment, u0: number, u1: number, y0: number, y1: number, w0: number, w1: number, mat: THREE.Material) {
   const geo = new THREE.BoxGeometry(Math.max(1e-3, u1 - u0), Math.max(1e-3, y1 - y0), Math.max(1e-3, w1 - w0));
@@ -241,27 +363,25 @@ function wallBox(seg: Segment, u0: number, u1: number, y0: number, y1: number, w
   return mesh;
 }
 
-function buildOpening(op: Opening, seg: Segment, room: ResolvedRoom, mats: MaterialLibrary, leaves: LeafView[]) {
+function buildOpening(op: Opening, seg: Segment, mats: MaterialLibrary, leaves: LeafView[]) {
   const g = new THREE.Group();
   g.name = op.label;
   const frameMat = mats.get(op.id === 'entryDoor' ? 'doorLeaf' : 'windowFrame');
-  const fw = op.singleWindow ? 0.045 : op.id === 'window' ? room.config.window.frameWidth / 100 : op.id === 'balconyDoor' ? room.config.balconyDoor.frameWidth / 100 : 0.06;
+  const fw = op.frameWidth;
 
   if (op.id === 'entryDoor') {
     // Zarge mit Bekleidung
     const z0 = -seg.thickness - 0.005, z1 = 0.012;
-    g.add(wallBox(seg, op.start - 0.06, op.start, 0, op.top + 0.06, z0, z1, frameMat));
-    g.add(wallBox(seg, op.end, op.end + 0.06, 0, op.top + 0.06, z0, z1, frameMat));
-    g.add(wallBox(seg, op.start, op.end, op.top, op.top + 0.06, z0, z1, frameMat));
+    g.add(wallBox(seg, op.start - fw, op.start, 0, op.top + fw, z0, z1, frameMat));
+    g.add(wallBox(seg, op.end, op.end + fw, 0, op.top + fw, z0, z1, frameMat));
+    g.add(wallBox(seg, op.start, op.end, op.top, op.top + fw, z0, z1, frameMat));
   } else {
     // Fensterbank innen
     if (op.id === 'window') g.add(wallBox(seg, op.start - 0.03, op.end + 0.03, op.sill - 0.025, op.sill, -0.12, 0.035, mats.get('windowFrame')));
-    if (op.id === 'balconyDoor') g.add(wallBox(seg, op.start, op.end, 0, op.sill + room.config.balconyDoor.thresholdHeight / 100, -0.2, -0.02, mats.get('windowFrame')));
-    const double = !op.singleWindow && (op.id === 'window' || room.config.balconyDoor.double);
-    const layers = double ? [-0.03, -(0.03 + room.config.window.boxDepth / 100)] : [-0.03];
-    for (const off of layers) {
+    if (op.threshold > 0) g.add(wallBox(seg, op.start, op.end, 0, op.threshold, -0.2, -0.02, mats.get('windowFrame')));
+    for (const off of op.frameOffsets) {
       const z0 = off - 0.07, z1 = off;
-      const y0 = op.id === 'window' ? op.sill : op.sill + room.config.balconyDoor.thresholdHeight / 100;
+      const y0 = op.sill + op.threshold;
       g.add(wallBox(seg, op.start, op.start + fw, y0, op.top, z0, z1, frameMat));
       g.add(wallBox(seg, op.end - fw, op.end, y0, op.top, z0, z1, frameMat));
       g.add(wallBox(seg, op.start, op.end, op.top - fw, op.top, z0, z1, frameMat));
@@ -331,7 +451,7 @@ function buildLeaf(op: Opening, leaf: Leaf, th: number, mats: MaterialLibrary) {
   // Sprosse (Altbau)
   const glassY0 = panel > 0 ? panel + p * 0.8 : p;
   const midY = (glassY0 + h - p) / 2;
-  if (leaf.part === 'main' && !op.singleWindow) box(p, w - p, midY - 0.015, midY + 0.015, fm, th * 0.7);
+  if (leaf.part === 'main' && op.muntin) box(p, w - p, midY - 0.015, midY + 0.015, fm, th * 0.7);
   const glass = new THREE.Mesh(new THREE.PlaneGeometry(w - 2 * p, h - p - glassY0), mats.get('glass'));
   glass.position.set(w / 2, (glassY0 + h - p) / 2, 0);
   glass.castShadow = false;
@@ -448,7 +568,7 @@ function facadeMat(mats: MaterialLibrary, key: string, storey: number) {
 }
 
 function buildExterior(room: ResolvedRoom, mats: MaterialLibrary) {
-  const cfg = { street: true, streetWidth: 1300, sidewalkNear: 610, opposite: true, roomOffset: 1020, storeyHeight: 330, oppositeLevels: 5, extraLevels: 0, roofHeight: 350, ...(room.config.exterior ?? {}) };
+  const cfg = { ...DEFAULT_EXTERIOR, ...room.config.exterior };
   const door = room.openings.find((o) => o.id === 'balconyDoor');
   if (!door || !cfg.street) return null;
   const seg = room.segments[door.segment];
@@ -457,22 +577,23 @@ function buildExterior(room: ResolvedRoom, mats: MaterialLibrary) {
   const occluders: Occluder[] = [];
   const L = room.config.floorLevelAboveGround / 100;
   const H = room.height;
-  const zf = -seg.thickness; // Außenkante Fassade = OSM-Gebäudeumriss
+  const zf = -seg.thickness; // Außenkante der Fassade
   const cx = seg.length / 2, S0 = cfg.roomOffset / 100;
   // Fassadenkoordinaten (s entlang der Fassade, t nach außen) → Welt
   const W = (s: number, t: number): [number, number] => [cx + (S0 - s), zf - t];
-  const sh = cfg.storeyHeight / 100, roofH = cfg.roofHeight / 100;
+  const sh = Math.max(0.5, cfg.storeyHeight / 100), roofH = cfg.roofHeight / 100;
   const yG = -L;
   const add = (m: THREE.Mesh, x = m.position.x, y = m.position.y, z = m.position.z) => { m.position.set(x, y, z); g.add(m); return m; };
   const keys = ['a', 'b', 'c', 'd', 'f', 'e'];
   const nightMats: THREE.MeshStandardMaterial[] = [];
   const fmat = (k: string) => { const m = facadeMat(mats, k, sh); if (m.emissiveMap) nightMats.push(m); return m; };
 
-  // Gebäude aus OSM (ohne Nr. 62)
+  // Nachbarhäuser im schematischen Straßenprofil
   SITE_BUILDINGS.forEach((bd, i) => {
     const poly = bd.pts.map(([s, t]) => W(s, t));
     const opposite = Math.min(...bd.pts.map((p) => p[1])) > 10;
-    const levels = opposite ? Math.max(bd.levels, cfg.oppositeLevels ?? 5) : bd.levels + cfg.extraLevels;
+    if (opposite && !cfg.opposite) return;
+    const levels = opposite ? Math.max(bd.levels, cfg.oppositeLevels ?? DEFAULT_EXTERIOR.oppositeLevels ?? 4) : bd.levels + cfg.extraLevels;
     const h = 0.6 + levels * sh;
     add(extrudeFootprint(poly, yG, h, fmat(keys[i % keys.length])));
     occluders.push({ poly, y0: yG, y1: yG + h });
@@ -485,8 +606,8 @@ function buildExterior(room: ResolvedRoom, mats: MaterialLibrary) {
     } else occluders.push({ poly, y0: yG + h, y1: yG + h + 0.25 });
   });
 
-  // eigenes Haus (Nr. 62): Sockel unter uns, Fassade neben dem Balkon, Dach über uns
-  const own: [number, number][] = [[0, 0], [20.4, 0], [20.4, -12.5], [0, -12.5]].map(([s, t]) => W(s, t));
+  // Gebäudehülle rund um den modellierten Raum
+  const own: [number, number][] = [[0, 0], [24, 0], [24, -14], [0, -14]].map(([s, t]) => W(s, t));
   const ownTop = H + 0.4;
   add(extrudeFootprint(own, yG, L - 0.3, fmat('e')));
   add(extrudeFootprint(insetPoly(own, 1.2), ownTop + 0.3, roofH, mats.get('roofDark')));
@@ -505,14 +626,14 @@ function buildExterior(room: ResolvedRoom, mats: MaterialLibrary) {
   facadeBox(u0, u1, H + 0.22, ownTop + 0.3);
   // Nachbarbalkone unter uns (gleiche Achse)
   const dep = room.config.balcony.depth / 100;
-  for (let f = 1; f <= 4; f++) {
-    const y = -f * 3.4;
-    if (y < yG + 2.5) continue;
+  for (let level = 1; level <= 4; level++) {
+    const y = -level * sh;
+    if (y < yG + 2.5) break;
     add(tiledBox(seg.length + 0.48, 0.16, dep, mats.get('balconyWhite'), 4, 4), seg.length / 2, y - 0.08, zf - dep / 2);
     add(tiledBox(seg.length + 0.48, 0.95, 0.05, mats.get('balconyWhite'), 4, 4), seg.length / 2, y + 0.4, zf - dep);
   }
 
-  // Straße (Schnellerstraße, B 96a): Gehweg – Fahrbahn – Gehweg bis zur Häuserfront gegenüber (~22 m)
+  // Schematisches Straßenprofil mit Gehwegen und Nachbarbebauung.
   const swN = cfg.sidewalkNear / 100, road = cfg.streetWidth / 100;
   const strip = (t0: number, t1: number, y: number, hgt: number, mat: string) => {
     const a = W(150, t0), b = W(-150, t1);

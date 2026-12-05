@@ -8,6 +8,7 @@
 import type { DstRule } from '../render/sun';
 import type { V2 } from '../core/types';
 import { add, cross, dist, dot, len, lineIntersect, mul, norm, signedArea, sub } from '../core/math2d';
+import { resolveConstruction, type CeilingPlane, type ResolvedFixture, type RoofSlope, type RoomFixture } from '../room/construction';
 
 export type ChainKind = 'wall' | 'window' | 'balconyDoor';
 export interface ChainPart { kind: ChainKind; length: number }
@@ -16,6 +17,7 @@ export type ReconcileStrategy = 'scaleWalls' | 'scaleAll' | 'absorbLeft' | 'abso
 
 export interface ProjectOpening {
   kind: 'door' | 'window';
+  style?: 'outward' | 'sliding' | 'passage' | 'tiltTurn';
   wall: number;
   offset: number;
   width: number;
@@ -26,11 +28,36 @@ export interface ProjectOpening {
   leaves?: 1 | 2;
 }
 
+export const FLOOR_FINISHES = [
+  { value: 'oak', label: 'Dielen geölt' },
+  { value: 'paintedRed', label: 'Dielen rotbraun lackiert' },
+  { value: 'herringbone', label: 'Eiche Fischgrät' },
+  { value: 'laminate', label: 'Laminat grau' },
+  { value: 'concrete', label: 'Vinyl in Betonoptik' },
+  { value: 'tile', label: 'Fliesen 60 × 60 cm' },
+  { value: 'carpet', label: 'Teppichboden' },
+] as const;
+
+export type FloorFinish = typeof FLOOR_FINISHES[number]['value'];
+
+export interface RoomSurfaces {
+  wallColor?: string;
+  ceilingColor?: string;
+  wallAccents?: Record<number, string>;
+  baseboards?: boolean;
+}
+
+export const ROOM_SURFACE_COLORS = { wall: '#f1ece3', ceiling: '#f7f5f0' };
+
+export function isRoomColor(value: unknown): value is string {
+  return typeof value === 'string' && /^#[\da-f]{6}$/i.test(value);
+}
+
 export interface RoomConfig {
   name: string;
   /** Exporte ohne Kennung verwenden das ursprüngliche WG-Aufmaß. */
   layout?: 'custom';
-  shape?: 'rectangle' | 'lShape' | 'chamfer';
+  shape?: 'rectangle' | 'lShape' | 'chamfer' | 'polygon';
   projectOpenings?: ProjectOpening[];
   /** Innenkontur, Ursprung oben links an der Balkonseite, x nach rechts, y nach unten (cm) */
   polygon: V2[];
@@ -77,34 +104,37 @@ export interface RoomConfig {
     /** Abstand vom Segmentanfang (cm); null = mittig */
     offset: number | null;
     hinge: 'start' | 'end';
-    /** Anschlagseite vor Ort geprüft (alte gespeicherte Räume werden einmalig umgestellt) */
+    /** Im Projekt bestätigte Anschlagseite, optional in älteren Exporten. */
     hingeMeasured?: boolean;
-    /** Breite vor Ort gemessen (alte gespeicherte Räume werden einmalig auf 94 cm gesetzt) */
+    /** Im Projekt bestätigte Türbreite, optional in älteren Exporten. */
     widthMeasured?: boolean;
     openAngle: number;
   };
   balcony: { depth: number; railingHeight: number; overhang: number; fullWidth: boolean; roofed?: boolean; sideWalls?: boolean; white?: boolean }; // ANNAHME
-  /** Außenwelt nach OSM (Schnellerstraße 62): Werte mit ANNAHME sind geschätzt und anpassbar */
+  /** Schematische Umgebung. Alle Werte sind anpassbar. */
   exterior?: {
     street: boolean;
-    /** Fahrbahnbreite in cm (ANNAHME, aus Straßenmitte 12,6 m vor der Fassade abgeleitet) */
+    /** Fahrbahnbreite in cm */
     streetWidth: number;
     /** Gehweg auf unserer Seite in cm (ANNAHME) */
     sidewalkNear: number;
     opposite: boolean;
-    /** Lage der Zimmermitte entlang der Fassade von Nr. 62, ab Ostende, in cm (ANNAHME) */
+    /** Lage der Zimmermitte entlang der Fassade in cm */
     roomOffset: number;
     /** Geschosshöhe gegenüber in cm (ANNAHME, Altbau) */
     storeyHeight: number;
-    /** Geschosse der Häuserzeile gegenüber (Angabe vor Ort: 5 + Dach; OSM nennt 3–4 + Dach) */
+    /** Geschosse der Häuserzeile gegenüber */
     oppositeLevels?: number;
-    /** Zusätzliche Geschosse zu den OSM-Angaben für die Nachbarhäuser auf unserer Seite (ANNAHME) */
+    /** Zusätzliche Geschosse für die Nachbarhäuser auf derselben Straßenseite */
     extraLevels: number;
     /** Höhe des Dachgeschosses in cm (ANNAHME) */
     roofHeight: number;
   };
   /** Bodenbelag */
-  floor: { finish: 'paintedRed' | 'oak'; wear: number };
+  floor: { finish: FloorFinish; wear: number };
+  surfaces?: RoomSurfaces;
+  roofSlopes?: RoofSlope[];
+  fixtures?: RoomFixture[];
   /** Bekannte Messwerte zum Abgleich mit der Polygonkontur */
   measured: { label: string; kind: 'segment' | 'depth' | 'width'; segment?: number; value: number }[];
   /**
@@ -115,107 +145,52 @@ export interface RoomConfig {
   floorLevelAboveGround: number; // ANNAHME
 }
 
+export const DEFAULT_EXTERIOR: NonNullable<RoomConfig['exterior']> = {
+  street: false, streetWidth: 1000, sidewalkNear: 350, opposite: true, roomOffset: 1200,
+  storeyHeight: 300, oppositeLevels: 4, extraLevels: 0, roofHeight: 280,
+};
+
+/** Fiktiver Raum zum Ausprobieren. Dabei sind alle Maße und Standortwerte frei gewählt. */
 export const DEFAULT_ROOM: RoomConfig = {
-  name: 'WG-Zimmer',
-  polygon: [
-    [0, 0],
-    [357.4, 0],
-    [357.4, 435],
-    [263, 522],
-    [23, 522],
-    [23, 457],
-    [10, 457],
-    [10, 431],
-    [0, 431],
-  ],
-  wallLabels: [
-    'Balkonwand (außen)',
-    'Rechte lange Wand',
-    'Eingangsschräge',
-    'Untere kurze Wand',
-    'Versatz 65',
-    'Versatz 13',
-    'Versatz 26',
-    'Versatz 10',
-    'Linke lange Wand',
-  ],
-  ceilingHeight: 302,
+  name: 'Beispiel-Loft',
+  polygon: [[0, 0], [460, 0], [460, 480], [350, 590], [0, 590]],
+  wallLabels: ['Fassade', 'Rechte Wand', 'Eingangsschräge', 'Untere Wand', 'Linke Wand'],
+  ceilingHeight: 320,
   exteriorSegments: [0],
-  wallThickness: { exterior: 40, interior: 12 },
+  wallThickness: { exterior: 32, interior: 14 },
   windowWall: {
     segment: 0,
     chain: [
-      { kind: 'wall', length: 20.5 },
-      { kind: 'window', length: 119.5 },
-      { kind: 'wall', length: 53.5 },
-      { kind: 'balconyDoor', length: 127.5 },
-      { kind: 'wall', length: 46.5 },
+      { kind: 'wall', length: 60 },
+      { kind: 'window', length: 160 },
+      { kind: 'wall', length: 55 },
+      { kind: 'balconyDoor', length: 145 },
+      { kind: 'wall', length: 40 },
     ],
     reconcile: 'scaleWalls',
   },
   window: {
-    sillHeight: 85,
-    height: 190,
-    frameWidth: 6,
-    leafCount: 2,
-    transomHeight: 45,
-    transomLeafCount: 2,
-    openAngle: 90,
-    boxDepth: 22,
-    outerOpensOutward: false,
+    sillHeight: 85, height: 170, frameWidth: 6, leafCount: 2,
+    transomHeight: 40, transomLeafCount: 2, openAngle: 90, boxDepth: 18, outerOpensOutward: false,
   },
   balconyDoor: {
-    height: 275,
-    thresholdHeight: 4,
-    frameWidth: 6,
-    leafCount: 2,
-    openAngle: 90,
-    transomHeight: 50,
-    transomLeafCount: 2,
-    double: true,
-    outerOpensOutward: false,
+    height: 255, thresholdHeight: 3, frameWidth: 6, leafCount: 2,
+    openAngle: 90, transomHeight: 40, transomLeafCount: 2, double: true, outerOpensOutward: false,
   },
-  entryDoor: {
-    segment: 2,
-    // vor Ort gemessen (03.12.2026)
-    width: 94,
-    widthMeasured: true,
-    height: 210,
-    offset: null,
-    // vor Ort geprüft: Türband an der unteren Wand, die Tür schlägt nach innen auf
-    hinge: 'end',
-    hingeMeasured: true,
-    openAngle: 90,
-  },
-  balcony: { depth: 120, railingHeight: 100, overhang: 20, fullWidth: true, roofed: true, sideWalls: true, white: true },
-  exterior: { street: true, streetWidth: 1300, sidewalkNear: 610, opposite: true, roomOffset: 1020, storeyHeight: 330, oppositeLevels: 5, extraLevels: 0, roofHeight: 350 },
-  floor: { finish: 'paintedRed', wear: 0.35 },
-  measured: [
-    { label: 'Raumbreite Balkonseite', kind: 'segment', segment: 0, value: 357.4 },
-    { label: 'Rechte lange Wand', kind: 'segment', segment: 1, value: 435 },
-    { label: 'Abgeschrägter Eingangsbereich', kind: 'segment', segment: 2, value: 135 },
-    { label: 'Untere kurze Wand', kind: 'segment', segment: 3, value: 240 },
-    { label: 'Linker Versatz 65', kind: 'segment', segment: 4, value: 65 },
-    { label: 'Linker Versatz 13', kind: 'segment', segment: 5, value: 13 },
-    { label: 'Linker Versatz 26', kind: 'segment', segment: 6, value: 26 },
-    { label: 'Linker Versatz 10', kind: 'segment', segment: 7, value: 10 },
-    { label: 'Linke lange Wand', kind: 'segment', segment: 8, value: 431 },
-    { label: 'Maximale Raumtiefe', kind: 'depth', value: 522 },
-  ],
-  // Schnellerstraße 62, 12439 Berlin (OSM): 52,4527° N, 13,5251° O, Straßenfassade zeigt nach 18,6° (NNO, Richtung Spree)
-  orientation: { balconyAzimuth: 18.6, latitude: 52.4527, longitude: 13.5251 },
-  floorLevelAboveGround: 1420, // 4. OG (ANNAHME: Hochparterre 0,6 m + 4 × 3,4 m)
+  entryDoor: { segment: 2, width: 90, height: 210, offset: null, hinge: 'end', openAngle: 90 },
+  balcony: { depth: 145, railingHeight: 105, overhang: 20, fullWidth: true, roofed: false, sideWalls: false, white: true },
+  exterior: { ...DEFAULT_EXTERIOR },
+  floor: { finish: 'oak', wear: 0.1 },
+  measured: [],
+  orientation: { balconyAzimuth: 170, latitude: 50, longitude: 10, region: 'central', utcOffset: 1, dst: 'eu' },
+  floorLevelAboveGround: 780,
 };
 
-/** Liste aller Annahmen – wird in der App und in der Doku angezeigt. */
+/** Allgemeine Angaben für die Aufnahme eines Raums. */
 export const ROOM_ASSUMPTIONS: string[] = [
-  'Wandstärken: Außenwand 40 cm, Innenwände 12 cm (nur Darstellung, keine Statik).',
-  'Doppelkastenfenster: Brüstung 85 cm, Höhe 190 cm (Oberkante 275 cm), darin Oberlicht 45 cm; unten und oben je 2 Flügel pro Ebene, innen nach innen öffnend (90°).',
-  'Kastenfenster und Kastendoppeltür: Flügelebenen 22 cm auseinander, beide Ebenen öffnen nach innen (die äußeren durch die geöffneten inneren).',
-  'Balkontür: Doppelkasten, Höhe 275 cm (Oberkante wie Fenster) inkl. Oberlicht 50 cm, zweiflügelig, Schwelle 4 cm.',
-  'Eingangstür: 86 cm breit, 210 cm hoch, mittig in der Schräge, Band an der rechten Wand, öffnet nach innen.',
-  'Balkon: über die ganze Breite der Balkonseite, 120 cm tief. Ausrichtung der Balkonseite: Süden (180°), Breitengrad 51° N.',
-  'Fußboden ca. 6 m über Gelände (nur für die Außendarstellung).',
+  'Maße der Beispielprojekte dienen zur Demonstration der App.',
+  'Wandstärken, Brüstung, lichte Türbreiten und Öffnungsrichtung vor Ort prüfen.',
+  'Die Umgebung und die Ausrichtung beeinflussen die berechnete Sonneneinstrahlung.',
 ];
 
 // ---------------------------------------------------------------------------
@@ -249,6 +224,8 @@ export interface Leaf {
   yMin: number;
   yMax: number;
   openAngle: number; // rad
+  slide?: V2;
+  tiltAngle?: number;
   /** Seite der Flügeldicke relativ zur Innennormalen (−1 = in der Laibung) */
   thicknessSide: number;
   /** Relevant für Möbelkollision */
@@ -269,7 +246,11 @@ export interface Opening {
   center: V2;
   leaves: Leaf[];
   transom: number;
-  singleWindow?: boolean;
+  frameWidth: number;
+  frameOffsets: number[];
+  threshold: number;
+  muntin: boolean;
+  style?: ProjectOpening['style'];
 }
 
 export interface Discrepancy {
@@ -286,6 +267,9 @@ export interface ResolvedRoom {
   height: number;
   segments: Segment[];
   openings: Opening[];
+  roofPlanes: CeilingPlane[];
+  fixtures: ResolvedFixture[];
+  constructionErrors: string[];
   bounds: { minX: number; minZ: number; maxX: number; maxZ: number };
   area: number;
   discrepancies: Discrepancy[];
@@ -294,6 +278,27 @@ export interface ResolvedRoom {
 }
 
 const M = 0.01;
+
+/** Der Assistent bearbeitet explizite Öffnungen. Ältere Aufmaße behalten ihre Maßkette. */
+export function hasEditableContour(config: RoomConfig): boolean {
+  return Array.isArray(config.projectOpenings) || config.layout === 'custom';
+}
+
+interface GlazedOpeningSpec {
+  id: 'window' | 'balconyDoor';
+  label: string;
+  leafLabel: string;
+  sill: number;
+  top: number;
+  threshold: number;
+  frameWidth: number;
+  count: number;
+  transom: number;
+  transomCount: number;
+  openAngle: number;
+  boxDepth?: number;
+  outerOpensOutward: boolean;
+}
 
 export function resolveRoom(config: RoomConfig): ResolvedRoom {
   const errors: string[] = [];
@@ -338,9 +343,7 @@ export function resolveRoom(config: RoomConfig): ResolvedRoom {
         model,
         delta,
         note:
-          m.kind === 'segment' && m.segment === 2
-            ? 'Die Schräge ergibt sich aus den Eckpunkten. Zum Korrigieren die Koordinaten (357,4|435) bzw. (263|522) anpassen.'
-            : 'Messwert weicht von der Polygonkontur ab.',
+          'Messwert weicht von der Polygonkontur ab.',
       });
     }
   }
@@ -350,7 +353,8 @@ export function resolveRoom(config: RoomConfig): ResolvedRoom {
   const seg = segments[ww.segment];
   const chainResolved: ResolvedRoom['chainResolved'] = [];
   const openings: Opening[] = [];
-  if (config.layout === 'custom') {
+  const explicitOpenings = hasEditableContour(config);
+  if (explicitOpenings) {
     (config.projectOpenings ?? []).forEach((opening, index) => {
       const wall = segments[opening.wall];
       if (!wall) {
@@ -398,27 +402,29 @@ export function resolveRoom(config: RoomConfig): ResolvedRoom {
     });
 
     for (const part of chainResolved) {
-      if (part.kind === 'window') openings.push(buildWindow(config, seg, part.start, part.end));
-      if (part.kind === 'balconyDoor') openings.push(buildBalconyDoor(config, seg, part.start, part.end));
+      if (part.kind !== 'wall') openings.push(buildGlazedOpening(glazingFromMeasurements(config, part.kind), seg, part.start, part.end));
     }
   } else errors.push('Segment der Fensterwand existiert nicht.');
 
   // --- Eingangstür ---
   const ed = config.entryDoor;
   const dseg = segments[ed.segment];
-  if (config.layout !== 'custom' && dseg) {
+  if (!explicitOpenings && dseg) {
     const w = ed.width * M;
     if (w > dseg.length) errors.push('Die Eingangstür ist breiter als die Schräge.');
     const start = ed.offset === null ? (dseg.length - w) / 2 : ed.offset * M;
     openings.push(buildEntryDoor(config, dseg, start, start + w));
-  } else if (config.layout !== 'custom') errors.push('Segment der Eingangstür existiert nicht.');
+  } else if (!explicitOpenings) errors.push('Segment der Eingangstür existiert nicht.');
 
+  const height = config.ceilingHeight * M;
+  const construction = resolveConstruction(config, { polygon, segments, openings, height });
   return {
     config,
     polygon,
-    height: config.ceilingHeight * M,
+    height,
     segments,
     openings,
+    ...construction,
     bounds,
     area: Math.abs(area),
     discrepancies,
@@ -445,26 +451,36 @@ function buildProjectOpening(o: ProjectOpening, index: number, seg: Segment): Op
   const sill = window ? o.sill * M : 0;
   const top = sill + o.height * M;
   const id = window ? 'window' : 'entryDoor';
-  const label = `${window ? 'Fenster' : 'Tür'} ${index + 1}`;
+  const typeLabel = o.style === 'outward' ? 'Tür nach außen' : o.style === 'sliding' ? 'Schiebetür'
+    : o.style === 'passage' ? 'Durchgang' : o.style === 'tiltTurn' ? 'Drehkippfenster' : window ? 'Fenster' : 'Tür';
+  const label = `${typeLabel} ${index + 1}`;
   const inset = window ? 0.045 : 0;
   const pair = window && o.leaves === 2;
   const width = (end - start - 2 * inset) / (pair ? 2 : 1);
   const leaf = (atEnd: boolean, suffix: string, name: string): Leaf => {
     const closedDir = atEnd ? mul(seg.dir, -1) : seg.dir;
+    const inward = o.style === 'outward' ? mul(seg.normal, -1) : seg.normal;
+    const sliding = o.style === 'sliding', tilt = o.style === 'tiltTurn';
     return {
       id: `project-opening-${index}${suffix}`, label: window ? `Fensterflügel ${index + 1}${name}` : label,
       openingId: id, layer: 'inner', part: 'main',
-      hinge: pointOn(seg, atEnd ? end - inset : start + inset, window ? -0.03 : 0),
-      closedDir, sign: rotSign(closedDir, seg.normal), width,
-      yMin: sill + inset, yMax: top - inset, openAngle: Math.PI / 2,
-      thicknessSide: -1, checkCollision: true,
+      hinge: pointOn(seg, atEnd ? end - inset : start + inset, window ? -0.03 : sliding ? 0.065 : 0),
+      closedDir, sign: rotSign(closedDir, inward), width,
+      yMin: sill + inset, yMax: top - inset, openAngle: sliding || tilt ? 0 : Math.PI / 2,
+      slide: sliding ? mul(closedDir, -width) : undefined,
+      tiltAngle: tilt ? (atEnd ? -1 : 1) * Math.PI / 15 : undefined,
+      thicknessSide: -1, checkCollision: o.style !== 'outward',
     };
   };
   return {
     id, label, segment: seg.index, start, end, sill, top, transom: 0,
     center: pointOn(seg, (start + end) / 2),
-    singleWindow: window,
-    leaves: pair ? [leaf(false, '', ' links'), leaf(true, '-2', ' rechts')] : [leaf(o.hinge === 'end', '', '')],
+    frameWidth: window ? 0.045 : 0.06,
+    frameOffsets: window ? [-0.03] : [],
+    threshold: 0,
+    muntin: false,
+    style: o.style,
+    leaves: o.style === 'passage' ? [] : pair ? [leaf(false, '', ' links'), leaf(true, '-2', ' rechts')] : [leaf(o.hinge === 'end', '', '')],
   };
 }
 
@@ -516,64 +532,51 @@ function makeLeaves(
   return leaves;
 }
 
-function buildWindow(c: RoomConfig, seg: Segment, start: number, end: number): Opening {
-  const w = c.window;
-  const sill = w.sillHeight * M;
-  const top = (w.sillHeight + w.height) * M;
-  const tr = w.transomHeight * M;
-  const frame = w.frameWidth * M;
-  const leafTop = top - tr - (tr > 0 ? frame * 0.5 : 0);
-  const outerOffset = -(0.03 + w.boxDepth * M);
-  const leaves: Leaf[] = [];
-  leaves.push(...makeLeaves('window', 'Fensterflügel', seg, start, end, w.leafCount, frame, sill + frame, leafTop, w.openAngle, 'inner', -0.03, true));
-  leaves.push(...makeLeaves('window', 'Fensterflügel', seg, start, end, w.leafCount, frame, sill + frame, leafTop, w.openAngle, 'outer', outerOffset, !w.outerOpensOutward));
-  if (tr > 0) {
-    const t0 = top - tr + frame * 0.5, t1 = top - frame;
-    leaves.push(...makeLeaves('window', 'Oberlicht Fenster', seg, start, end, Math.max(1, w.transomLeafCount), frame, t0, t1, w.openAngle, 'inner', -0.03, true, 'transom'));
-    leaves.push(...makeLeaves('window', 'Oberlicht Fenster', seg, start, end, Math.max(1, w.transomLeafCount), frame, t0, t1, w.openAngle, 'outer', outerOffset, !w.outerOpensOutward, 'transom'));
+function glazingFromMeasurements(c: RoomConfig, id: GlazedOpeningSpec['id']): GlazedOpeningSpec {
+  const boxDepth = c.window.boxDepth * M;
+  if (id === 'window') {
+    const w = c.window;
+    return {
+      id, label: 'Doppelkastenfenster', leafLabel: 'Fensterflügel',
+      sill: w.sillHeight * M, top: (w.sillHeight + w.height) * M, threshold: 0,
+      frameWidth: w.frameWidth * M, count: w.leafCount, transom: w.transomHeight * M,
+      transomCount: w.transomLeafCount, openAngle: w.openAngle, boxDepth, outerOpensOutward: w.outerOpensOutward,
+    };
   }
+  const d = c.balconyDoor;
   return {
-    id: 'window',
-    label: 'Doppelkastenfenster',
-    segment: seg.index,
-    start,
-    end,
-    sill,
-    top,
-    center: pointOn(seg, (start + end) / 2),
-    leaves,
-    transom: tr,
+    id, label: 'Balkontür (Kastendoppeltür)', leafLabel: 'Balkontür',
+    sill: 0, top: d.height * M, threshold: d.thresholdHeight * M,
+    frameWidth: d.frameWidth * M, count: d.leafCount, transom: d.transomHeight * M,
+    transomCount: d.transomLeafCount, openAngle: d.openAngle, boxDepth: d.double ? boxDepth : undefined,
+    outerOpensOutward: d.outerOpensOutward,
   };
 }
 
-function buildBalconyDoor(c: RoomConfig, seg: Segment, start: number, end: number): Opening {
-  const d = c.balconyDoor;
-  const sill = d.thresholdHeight * M;
-  const top = d.height * M;
-  const frame = d.frameWidth * M;
-  const tr = d.transomHeight * M;
-  const leafTop = top - tr - (tr > 0 ? frame * 0.5 : 0);
-  const outerOffset = -(0.03 + c.window.boxDepth * M);
+function buildGlazedOpening(spec: GlazedOpeningSpec, seg: Segment, start: number, end: number): Opening {
+  const { id, sill, top, threshold, transom, frameWidth, count, openAngle, boxDepth } = spec;
+  const leafBottom = id === 'window' ? sill + frameWidth : threshold;
+  const leafTop = top - transom - (transom > 0 ? frameWidth * 0.5 : 0);
+  const frameOffsets = boxDepth === undefined ? [-0.03] : [-0.03, -(0.03 + boxDepth)];
   const leaves: Leaf[] = [];
-  leaves.push(...makeLeaves('balconyDoor', 'Balkontür', seg, start, end, d.leafCount, frame, sill, leafTop, d.openAngle, 'inner', -0.03, true));
-  if (d.double) leaves.push(...makeLeaves('balconyDoor', 'Balkontür', seg, start, end, d.leafCount, frame, sill, leafTop, d.openAngle, 'outer', outerOffset, !d.outerOpensOutward));
-  if (tr > 0) {
-    const t0 = top - tr + frame * 0.5, t1 = top - frame;
-    const n = Math.max(1, d.transomLeafCount);
-    leaves.push(...makeLeaves('balconyDoor', 'Oberlicht Balkontür', seg, start, end, n, frame, t0, t1, d.openAngle, 'inner', -0.03, true, 'transom'));
-    if (d.double) leaves.push(...makeLeaves('balconyDoor', 'Oberlicht Balkontür', seg, start, end, n, frame, t0, t1, d.openAngle, 'outer', outerOffset, !d.outerOpensOutward, 'transom'));
+  const layers = frameOffsets.map((offset, index) => ({
+    offset, layer: index === 0 ? 'inner' as const : 'outer' as const,
+    inward: index === 0 || !spec.outerOpensOutward,
+  }));
+  for (const { offset, layer, inward } of layers) {
+    leaves.push(...makeLeaves(id, spec.leafLabel, seg, start, end, count, frameWidth, leafBottom, leafTop, openAngle, layer, offset, inward));
+  }
+  if (transom > 0) {
+    const label = id === 'window' ? 'Oberlicht Fenster' : 'Oberlicht Balkontür';
+    for (const { offset, layer, inward } of layers) {
+      leaves.push(...makeLeaves(id, label, seg, start, end, Math.max(1, spec.transomCount), frameWidth,
+        top - transom + frameWidth * 0.5, top - frameWidth, openAngle, layer, offset, inward, 'transom'));
+    }
   }
   return {
-    id: 'balconyDoor',
-    label: 'Balkontür (Kastendoppeltür)',
-    segment: seg.index,
-    start,
-    end,
-    sill: 0,
-    top,
+    id, label: spec.label, segment: seg.index, start, end, sill, top,
     center: pointOn(seg, (start + end) / 2),
-    leaves,
-    transom: tr,
+    leaves, transom, frameWidth, frameOffsets, threshold, muntin: true,
   };
 }
 
@@ -593,6 +596,10 @@ function buildEntryDoor(c: RoomConfig, seg: Segment, start: number, end: number)
     top: d.height * M,
     center: pointOn(seg, (start + end) / 2),
     transom: 0,
+    frameWidth: 0.06,
+    frameOffsets: [],
+    threshold: 0,
+    muntin: false,
     leaves: [
       {
         id: 'entryDoor-inner-0',
@@ -616,6 +623,13 @@ function buildEntryDoor(c: RoomConfig, seg: Segment, start: number, end: number)
 
 /** Schwenkbereich eines Flügels als konvexes Polygon (Grundriss) */
 export function leafSweep(leaf: Leaf, steps = 10): V2[] {
+  if (leaf.slide || leaf.tiltAngle) {
+    const hinge = leaf.slide ? add(leaf.hinge, leaf.slide) : leaf.hinge;
+    const tip = add(leaf.hinge, mul(leaf.closedDir, leaf.width));
+    const depth = leaf.slide ? 0.04 : Math.abs(Math.sin(leaf.tiltAngle ?? 0)) * (leaf.yMax - leaf.yMin);
+    const shift: V2 = [-leaf.closedDir[1] * depth, leaf.closedDir[0] * depth];
+    return [sub(hinge, shift), sub(tip, shift), add(tip, shift), add(hinge, shift)];
+  }
   const pts: V2[] = [leaf.hinge];
   for (let i = 0; i <= steps; i++) {
     const a = leaf.sign * leaf.openAngle * (i / steps);

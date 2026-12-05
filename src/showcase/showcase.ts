@@ -321,7 +321,7 @@ function drawPlan(g: CanvasRenderingContext2D, P: Proj, k: number, p: Planner, w
   });
   northArrow(g, P, k, w - 170 * k, 190 * k);
   scaleBar(g, P, k, w - 1120 * k, h - 300 * k);
-  titleBlock(g, k, w, h, 'Grundriss · Variante R', 'Schnellerstr. 62 · 4. OG · 18,1 m² · Schnitt 1,20 m');
+  titleBlock(g, k, w, h, 'Grundriss', 'Modellansicht · Schnitt 1,20 m');
   void p;
 }
 

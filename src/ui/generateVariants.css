@@ -1,0 +1,236 @@
+.generate-variants-dialog.modal {
+  width: min(940px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  padding: 0;
+  color: var(--text);
+}
+
+.generate-preview.modal {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  padding: 0;
+  color: var(--text);
+}
+
+.generate-variants-dialog::backdrop,
+.generate-preview::backdrop {
+  background: var(--backdrop);
+  backdrop-filter: blur(3px);
+}
+
+.generate-variants-dialog[open],
+.generate-preview[open] {
+  display: flex;
+}
+
+.generate-variants-dialog:not([open]),
+.generate-preview:not([open]),
+.generate-variants-dialog [hidden] {
+  display: none;
+}
+
+.generate-variants-dialog .modal-head,
+.generate-preview .modal-head {
+  justify-content: space-between;
+}
+
+.generate-variants-dialog .modal-head h2,
+.generate-preview .modal-head h2 {
+  overflow-wrap: anywhere;
+}
+
+.generate-variants-dialog .modal-body {
+  gap: 12px;
+  overscroll-behavior: contain;
+}
+
+.generate-controls {
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.generate-controls legend {
+  padding: 0 5px;
+  font-weight: 600;
+}
+
+.generate-source,
+.generate-weights {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+
+.generate-weights {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding-top: 12px;
+}
+
+.generate-field,
+.generate-weight {
+  display: grid;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.generate-field .sel {
+  min-height: 34px;
+}
+
+.generate-weight {
+  grid-template-columns: minmax(0, 1fr) 24px;
+}
+
+.generate-weight > span:first-child {
+  grid-column: 1 / -1;
+}
+
+.generate-weight input {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.generate-weight__value {
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.generate-note,
+.generate-status {
+  max-width: 70ch;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.generate-note {
+  margin-top: 9px;
+}
+
+.generate-status {
+  min-height: 1.5em;
+}
+
+.generate-progress {
+  width: 100%;
+  height: 7px;
+  accent-color: var(--accent);
+}
+
+.generate-actions,
+.generate-result__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.generate-actions .btn,
+.generate-result__actions .btn {
+  min-height: 34px;
+  height: auto;
+  white-space: normal;
+}
+
+.generate-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(224px, 100%), 1fr));
+  gap: 12px;
+}
+
+.generate-result {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  padding: 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+
+.generate-result__title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+}
+
+.generate-result__title h3 {
+  margin: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.generate-result__score {
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.generate-result__thumb,
+.generate-preview__plan {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--plan-bg);
+}
+
+.generate-result__thumb {
+  height: 145px;
+  cursor: zoom-in;
+}
+
+.generate-preview__plan {
+  height: min(60dvh, 500px);
+}
+
+.generate-result__thumb svg,
+.generate-preview__plan svg {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.generate-result__reasons {
+  display: grid;
+  gap: 4px;
+  padding-left: 17px;
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.generate-result__actions {
+  margin-top: auto;
+}
+
+@media (max-width: 560px) {
+  .generate-variants-dialog.modal {
+    width: calc(100vw - 18px);
+    max-height: calc(100dvh - 18px);
+  }
+
+  .generate-variants-dialog .modal-body {
+    padding: 12px;
+  }
+
+  .generate-weights {
+    grid-template-columns: 1fr;
+  }
+}

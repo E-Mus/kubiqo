@@ -1,7 +1,7 @@
 import type { V2 } from '../../core/types';
 import type { PartBuilder } from '../builder';
 import type { ClearZone, FurnitureDef } from '../types';
-import { bool, num, str } from '../types';
+import { bool, num, storageLiters, str } from '../types';
 import { decoRow } from './deco';
 import { autoCount, countFrom, fillCompartment, FILL_OPTIONS, type FillKind } from '../fill';
 import type { Params } from '../../core/types';
@@ -42,6 +42,11 @@ export const kallax: FurnitureDef = {
   description: 'KALLAX-Raster (33 × 33 cm Fächer, 39 cm tief) in beliebiger Größe, mit Füllung, Sprühlack-Farben und optionalem Trittbrett (für die Treppe).',
   defaultName: 'Regal unter dem Tisch',
   wallGap: 0.0,
+  placement: { zone: 'wall', backToWall: true, avoid: ['radiator'], priority: 65 },
+  storage(p) {
+    const { cols, rows, cell } = kallaxSize(p);
+    return { kind: 'shelf', liters: storageLiters(cols * cell, num(p, 'depth'), rows * cell) };
+  },
   variants: [
     { group: 'Größe', label: '1 × 3 liegend', params: { cols: 3, rows: 1 } },
     { group: 'Größe', label: '1 × 4 (42 × 147)', description: 'IKEA KALLAX 42 × 39 × 147 cm, ca. 55 €', params: { cols: 1, rows: 4 } },
@@ -216,6 +221,21 @@ export const sideboard: FurnitureDef = {
   description: 'Niedriges, langes Lowboard unter der Projektionsfläche – Stauraum für Technik und Bücher.',
   defaultName: 'Sideboard',
   wallGap: 0.01,
+  placement: { zone: 'wall', backToWall: true, avoid: ['radiator'], frontClearance: 0.6, priority: 64 },
+  storage(p) {
+    const count = sideboardFronts(p);
+    const width = num(p, 'width') / count - 0.043;
+    const depth = num(p, 'depth');
+    const height = num(p, 'height') - num(p, 'legHeight') - 0.038;
+    const style = str(p, 'style');
+    let liters = 0;
+    for (let i = 0; i < count; i++) {
+      const open = style === 'open' || (style === 'mixed' && i === Math.floor(count / 2));
+      const drawers = !open && (style === 'drawers' || (style === 'mixed' && i % 2 === 1));
+      liters += storageLiters(width - (drawers ? 0.02 : 0), depth - (drawers ? 0.06 : 0.039), height - (drawers ? 0.03 : 0));
+    }
+    return { kind: style === 'open' ? 'shelf' : style === 'drawers' ? 'drawer' : 'closed', liters };
+  },
   params: [
     { key: 'width', label: 'Breite', type: 'number', unit: 'cm', min: 0.8, max: 3.0, step: 0.01, default: 1.8, group: 'Maße' },
     { key: 'depth', label: 'Tiefe', type: 'number', unit: 'cm', min: 0.25, max: 0.55, step: 0.01, default: 0.35, group: 'Maße' },
@@ -300,11 +320,16 @@ export function wardrobeDoors(p: Params) {
 
 export const wardrobe: FurnitureDef = {
   type: 'wardrobe',
+  storage(p) {
+    const depthAllowance = str(p, 'doorType') === 'sliding' ? 0.065 : 0.045;
+    return { kind: 'hang', liters: storageLiters(num(p, 'width') - 0.038, num(p, 'depth') - depthAllowance, num(p, 'height') - 0.1) };
+  },
   label: 'Kleiderschrank',
   category: 'Stauraum',
   description: 'Platzsparender Kleiderschrank, Dreh- oder Schiebetüren mit Schwenkbereichsprüfung.',
   defaultName: 'Kleiderschrank',
   wallGap: 0.01,
+  placement: { zone: 'wall', backToWall: true, avoid: ['window', 'radiator'], frontClearance: 0.7, priority: 82 },
   variants: [
     { group: 'Modell', label: 'KLEPPSTAD 79 × 55 × 176', description: 'IKEA, 2 Türen, ca. 69 €', params: { width: 0.79, depth: 0.55, height: 1.76, autoDoors: false, doors: 2, doorType: 'swing', material: 'whiteLacquer' } },
     { group: 'Modell', label: 'KLEPPSTAD 117 × 55 × 176', description: 'IKEA, 3 Türen', params: { width: 1.17, depth: 0.55, height: 1.76, autoDoors: false, doors: 3, doorType: 'swing', material: 'whiteLacquer' } },
@@ -392,11 +417,16 @@ export function bookshelfGrid(p: Params) {
 
 export const bookshelf: FurnitureDef = {
   type: 'bookshelf',
+  storage(p) {
+    const { cols, colW, rows, rowH, t } = bookshelfGrid(p);
+    return { kind: 'shelf', liters: storageLiters(cols * colW, num(p, 'depth') - t, rows * rowH) };
+  },
   label: 'Bücherregal',
   category: 'Stauraum',
   description: 'Offenes Regal. Fächer und Inhalt passen sich der Größe an: Höhe ändern ergibt mehr oder weniger Fächer, ab 100 cm Breite kommen Trennwände dazu.',
   defaultName: 'Bücherregal',
   wallGap: 0.01,
+  placement: { zone: 'wall', backToWall: true, avoid: ['radiator'], priority: 60 },
   params: [
     { key: 'width', label: 'Breite', type: 'number', unit: 'cm', min: 0.4, max: 3.6, step: 0.01, default: 0.8, group: 'Maße' },
     { key: 'depth', label: 'Tiefe', type: 'number', unit: 'cm', min: 0.2, max: 0.45, step: 0.01, default: 0.3, group: 'Maße' },

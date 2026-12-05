@@ -1,6 +1,6 @@
 import type { Params } from '../../core/types';
 import type { FurnitureDef, ParamDef } from '../types';
-import { bool, num, str } from '../types';
+import { bool, num, storageLiters, str } from '../types';
 import { countFrom, fillCompartment, FILL_OPTIONS, rng, type FillKind } from '../fill';
 
 const finishes = [
@@ -11,11 +11,11 @@ const finishes = [
   { value: 'sageLacquer', label: 'Salbei' },
 ];
 
-function dimension(key: string, label: string, initial: number, min: number, max: number): ParamDef {
+export function dimension(key: string, label: string, initial: number, min: number, max: number): ParamDef {
   return { key, label, type: 'number', unit: 'cm', min, max, step: 0.01, default: initial, group: 'Maße' };
 }
 
-function finish(initial = 'oak'): ParamDef {
+export function finish(initial = 'oak'): ParamDef {
   return { key: 'material', label: 'Oberfläche', type: 'select', options: finishes, default: initial, group: 'Material' };
 }
 
@@ -26,6 +26,7 @@ export const bed: FurnitureDef = {
   description: 'Bett mit Matratze und optionalem Kopfteil. Breite und Länge geben die Außenmaße an.',
   defaultName: 'Bett',
   wallGap: 0.01,
+  placement: { zone: 'wall', backToWall: true, avoid: ['window', 'doorSwing', 'radiator'], prefer: ['farFromDoor'], priority: 100, companions: [{ type: 'nightstand', anchor: 'headLeft', gap: 0.05, optional: true }, { type: 'nightstand', anchor: 'headRight', gap: 0.05, optional: true }] },
   params: [
     dimension('width', 'Außenbreite', 1.4, 0.6, 2.4),
     dimension('depth', 'Außenlänge', 2, 1.2, 2.5),
@@ -100,6 +101,7 @@ const tableFrame: ParamDef = {
 };
 
 export const table: FurnitureDef = {
+  placement: { zone: 'free', priority: 45, companions: [{ type: 'diningChair', anchor: 'side', gap: 0.1, optional: true }] },
   type: 'table',
   label: 'Esstisch',
   category: 'Essen',
@@ -131,6 +133,7 @@ export const writingDesk: FurnitureDef = {
   description: 'Schlichte Arbeitsfläche mit vier Beinen und frei einstellbarer Höhe.',
   defaultName: 'Schreibtisch',
   wallGap: 0.01,
+  placement: { zone: 'wall', backToWall: true, prefer: ['nearWindow', 'sideToWindow'], frontClearance: 0.9, priority: 68, companions: [{ type: 'officeChair', anchor: 'front', gap: 0.34, optional: true }] },
   params: [
     dimension('width', 'Breite', 1.2, 0.55, 2.6),
     dimension('depth', 'Tiefe', 0.65, 0.4, 1.2),
@@ -223,6 +226,17 @@ export const cabinet: FurnitureDef = {
   description: 'Anpassbarer Stauraum mit Türen, Schubladen oder offenen Ablagen.',
   defaultName: 'Schrank',
   wallGap: 0.02,
+  placement: { zone: 'wall', backToWall: true, avoid: ['radiator'], frontClearance: 0.6, priority: 61 },
+  storage(p) {
+    const front = str(p, 'front');
+    const count = cabinetSections(p);
+    const width = num(p, 'width') - 0.036;
+    const depth = num(p, 'depth') - 0.018;
+    const height = num(p, 'height') - 0.06;
+    if (front === 'doors') return { kind: 'closed', liters: storageLiters(width - (count - 1) * 0.018, depth - 0.021, height - 0.036) };
+    if (front === 'open') return { kind: 'shelf', liters: storageLiters(width, depth, height - (count + 1) * 0.018) };
+    return { kind: 'drawer', liters: storageLiters(width - 0.026, depth - 0.045, height - count * 0.038) };
+  },
   params: [
     dimension('width', 'Breite', 0.9, 0.3, 3),
     dimension('depth', 'Tiefe', 0.45, 0.2, 0.85),

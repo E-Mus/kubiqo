@@ -1,7 +1,7 @@
 /**
  * Zustand, Undo/Redo und Persistenz (LocalStorage, JSON).
  */
-import type { PlanState, Settings } from './types';
+import type { ItemMetadata, PlanState, Settings } from './types';
 import type { RoomConfig } from '../config/room';
 import { DEFAULT_ROOM, cloneRoomConfig } from '../config/room';
 import { DEFAULT_SETTINGS } from '../config/defaults';
@@ -110,41 +110,63 @@ export function mergeRoom(r: Partial<RoomConfig>): RoomConfig {
     if (v && typeof v === 'object' && !Array.isArray(v) && dv && typeof dv === 'object' && !Array.isArray(dv)) d[k] = { ...(dv as object), ...(v as object) };
     else if (v !== undefined) d[k] = v;
   }
-  // alte Annahme (2. OG) → 4. Stock
-  if ([600, 1330].includes(d.floorLevelAboveGround as number)) d.floorLevelAboveGround = 1420;
-  const o = d.orientation as { balconyAzimuth: number; latitude: number; longitude?: number };
-  if (o && o.balconyAzimuth === 180 && o.latitude === 51) { o.balconyAzimuth = 18.6; o.latitude = 52.4527; o.longitude = 13.5251; }
-  // Türanschlag wurde vor Ort geprüft: Band an der unteren Wand (vorher Annahme rechts)
-  // Maßgeblich ist der gespeicherte Raum, nicht der Standardwert, der beim Mischen mitkommt
-  const ed = d.entryDoor as { hinge: 'start' | 'end'; hingeMeasured?: boolean; hingeChecked?: boolean };
-  if (ed && !(r.entryDoor as { hingeMeasured?: boolean } | undefined)?.hingeMeasured) { ed.hinge = 'end'; ed.hingeMeasured = true; }
-  if (ed) delete ed.hingeChecked;
-  const edW = d.entryDoor as { width: number; widthMeasured?: boolean };
-  if (edW && !(r.entryDoor as { widthMeasured?: boolean } | undefined)?.widthMeasured) { edW.width = 94; edW.widthMeasured = true; }
-  const ex = d.exterior as { streetWidth?: number; oppositeLevels?: number; extraLevels?: number } | undefined;
-  if (ex && ex.streetWidth === 1100) ex.streetWidth = 1300;
-  if (ex && ex.oppositeLevels === undefined) { ex.oppositeLevels = 5; ex.extraLevels = 0; }
   return d as unknown as RoomConfig;
 }
 
-export function normalizePlan(p: PlanState): PlanState {
+export const ITEM_META_LIMITS = { url: 2048, note: 800, price: Number.MAX_SAFE_INTEGER / 100 };
+
+export function normalizeItemMetadata(value: unknown, strict = false): ItemMetadata | undefined {
+  if (value === undefined) return;
+  const invalid = () => { if (strict) throw new Error('Preis, Produktlink oder Notiz sind ungültig.'); };
+  if (!value || typeof value !== 'object' || Array.isArray(value)) { invalid(); return; }
+  const { price, url, note } = value as ItemMetadata;
+  const meta: ItemMetadata = {};
+  if (price !== undefined) {
+    if (typeof price === 'number' && Number.isFinite(price) && price >= 0 && price <= ITEM_META_LIMITS.price) {
+      meta.price = Math.round(price * 100) / 100;
+    } else invalid();
+  }
+  if (url !== undefined) {
+    if (typeof url === 'string' && url.length <= ITEM_META_LIMITS.url) {
+      const trimmed = url.trim();
+      if (trimmed) {
+        const parsed = /^https?:\/\//i.test(trimmed) && URL.canParse(trimmed) ? new URL(trimmed) : undefined;
+        if (parsed && !parsed.username && !parsed.password && parsed.href.length <= ITEM_META_LIMITS.url) meta.url = parsed.href;
+        else invalid();
+      }
+    } else invalid();
+  }
+  if (note !== undefined) {
+    if (typeof note === 'string' && note.length <= ITEM_META_LIMITS.note) {
+      if (note.trim()) meta.note = note.trim();
+    } else invalid();
+  }
+  return Object.keys(meta).length ? meta : undefined;
+}
+
+export function normalizePlan(p: PlanState, strictMetadata = false): PlanState {
   return {
     version: 1,
     name: p.name ?? 'Unbenannt',
     description: p.description,
     origin: p.origin,
-    items: (p.items ?? []).map((it) => ({
-      id: it.id ?? uid(it.type),
-      type: it.type,
-      name: it.name ?? it.type,
-      x: Number(it.x) || 0,
-      z: Number(it.z) || 0,
-      y: Number(it.y) || 0,
-      rot: Number(it.rot) || 0,
-      params: withDefaults(it.type, migrateParams(it.type, it.params ?? {})),
-      visible: it.visible !== false,
-      locked: !!it.locked,
-    })),
+    items: (p.items ?? []).map((it) => {
+      const meta = normalizeItemMetadata(it.meta, strictMetadata);
+      return {
+        id: it.id ?? uid(it.type),
+        type: it.type,
+        name: it.name ?? it.type,
+        x: Number(it.x) || 0,
+        z: Number(it.z) || 0,
+        y: Number(it.y) || 0,
+        rot: Number(it.rot) || 0,
+        params: withDefaults(it.type, migrateParams(it.type, it.params ?? {})),
+        visible: it.visible !== false,
+        locked: !!it.locked,
+        ...(meta ? { meta } : {}),
+        ...(typeof it.groupId === 'string' && it.groupId ? { groupId: it.groupId } : {}),
+      };
+    }),
   };
 }
 

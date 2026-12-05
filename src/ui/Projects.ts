@@ -1,6 +1,7 @@
 import { EXAMPLE_PROJECTS } from '../projects/examples';
-import { mapWallToShape, PROJECT_LIMITS, projectPolygon, projectWalls, validateProjectSetup, type ProjectOpening, type ProjectSetup, type ProjectSummary } from '../core/projects';
-import { signedArea } from '../core/math2d';
+import { mapWallToShape, moveOpeningToContour, PROJECT_LIMITS, projectPolygon, projectWalls, validateProjectSetup, type ApartmentRecord, type ProjectOpening, type ProjectSetup, type ProjectSummary } from '../core/projects';
+import { add, bbox, dist, dot, lerp2, mul, norm, signedArea, sub } from '../core/math2d';
+import type { V2 } from '../core/types';
 import { clear, h, icon } from './dom';
 import { I } from './icons';
 import { ProjectPlanPreview } from './ProjectPlanPreview';
@@ -9,14 +10,22 @@ import './projects.css';
 
 export interface ProjectActions {
   list: () => ProjectSummary[];
+  listApartments: () => ApartmentRecord[];
   open: (id: string) => void | string;
-  create: (setup: ProjectSetup) => void | string;
+  create: (setup: ProjectSetup, apartmentId?: string) => void | string;
   duplicate: (id: string, name: string) => void | string;
   rename: (id: string, name: string) => void | string;
   editRoom: (id: string, setup: ProjectSetup) => void | string;
   getRoom: (id: string) => ProjectSetup | undefined;
   remove: (id: string) => void | string | Promise<void | string>;
   addExample: (exampleId: string) => void | string;
+  exportBackup: () => void;
+  importBackup: (text: string) => Promise<void | string>;
+  createApartment: (name: string) => void | string;
+  renameApartment: (id: string, name: string) => void | string;
+  dissolveApartment: (id: string) => void;
+  assignRoom: (projectId: string, apartmentId?: string) => void | string;
+  exportApartment: (id: string) => void | string;
 }
 
 const STEPS = ['Grundriss', 'Türen & Fenster', 'Einrichtung'];
@@ -39,8 +48,11 @@ function button(text: string, action: () => void, style = '', svg?: string) {
   return h('button', { type: 'button', class: `project-btn ${style}`, onclick: action }, svg && glyph(svg), text);
 }
 
-function openingName(kind: ProjectOpening['kind']) {
-  return kind === 'door' ? 'Tür' : 'Fenster';
+function openingName(opening: ProjectOpening) {
+  if (opening.style === 'passage') return 'Durchgang';
+  if (opening.style === 'sliding') return 'Schiebetür';
+  if (opening.style === 'tiltTurn') return 'Drehkippfenster';
+  return opening.kind === 'door' ? 'Tür' : 'Fenster';
 }
 
 export class ProjectsUI {
@@ -56,6 +68,7 @@ export class ProjectsUI {
   private readonly preview = new ProjectPlanPreview();
   private draft?: ProjectSetup;
   private editing?: string;
+  private draftApartmentId?: string;
   private step = 0;
   private selectedOpening = -1;
 
@@ -69,8 +82,11 @@ export class ProjectsUI {
 
   refresh() {
     const active = this.actions.list().find((project) => project.active);
+    const apartment = active && this.actions.listApartments().find((entry) => entry.roomIds.includes(active.id));
+    const projectPath = [apartment?.name, active?.name].filter(Boolean).join(' · ');
+    this.el.querySelector('.project-switch__label')!.textContent = apartment?.name ?? 'Projekte';
     this.el.querySelector('.project-switch__name')!.textContent = active?.name ?? 'kubiqo';
-    const label = active ? `Projekte öffnen · ${active.name}` : 'Projekte öffnen';
+    const label = projectPath ? `Projekte öffnen · ${projectPath}` : 'Projekte öffnen';
     this.el.setAttribute('aria-label', label);
     this.el.title = label;
   }
@@ -79,10 +95,18 @@ export class ProjectsUI {
     this.draft = undefined;
     this.editing = undefined;
     const projects = this.actions.list();
+    const apartments = this.actions.listApartments();
     const error = this.errorBox();
-    const head = this.head('Projekte', 'Öffne einen Raum oder lege ein neues Projekt an.');
-    const cards = h('ul', { class: 'project-list', 'aria-label': 'Gespeicherte Projekte' });
+    const head = this.head('Projekte');
+    const backup = this.backupActions(error);
+    const cards = h('ul', { class: 'project-list', 'aria-label': 'Einzelräume' });
+    const roomApartments = new Map<string, string>();
+    const grouped = new Map(apartments.map((apartment) => {
+      for (const id of apartment.roomIds) roomApartments.set(id, apartment.id);
+      return [apartment.id, h('ul', { class: 'project-list', 'aria-label': `Räume · ${apartment.name}` })];
+    }));
     for (const project of projects) {
+      const currentApartment = roomApartments.get(project.id);
       const meta = `${formatNumber.format(project.area)} m² · ${project.itemCount} ${project.itemCount === 1 ? 'Objekt' : 'Objekte'}`;
       const open = button(project.active ? 'Weiter planen' : 'Öffnen', () => {
         const result = project.active ? undefined : this.actions.open(project.id);
@@ -95,7 +119,8 @@ export class ProjectsUI {
         el.setAttribute('aria-label', `${label} · ${project.name}`);
         return el;
       };
-      cards.append(h('li', { class: `project-card${project.active ? ' current' : ''}` },
+      const list = (currentApartment && grouped.get(currentApartment)) || cards;
+      list.append(h('li', { class: `project-card${project.active ? ' current' : ''}` },
         h('div', { class: 'project-card__mark' }, glyph(project.isLegacy ? I.home : I.iso)),
         h('div', { class: 'project-card__body' },
           h('h3', null, project.name),
@@ -110,6 +135,24 @@ export class ProjectsUI {
               if (result) this.showErrors(error, [result]);
               else if (this.dialog.open) this.show();
             }),
+          ),
+          apartments.length > 0 && h('label', { class: 'project-room-assignment' }, 'Wohnung',
+            h('select', { 'aria-label': `Wohnung · ${project.name}`, 'data-room-id': project.id,
+              onchange: (event: Event) => {
+                const select = event.target as HTMLSelectElement;
+                const result = this.actions.assignRoom(project.id, select.value || undefined);
+                if (result) {
+                  select.value = currentApartment ?? '';
+                  this.showErrors(error, [result]);
+                } else {
+                  this.show();
+                  [...this.dialog.querySelectorAll<HTMLSelectElement>('[data-room-id]')]
+                    .find((entry) => entry.dataset.roomId === project.id)?.focus();
+                }
+              } },
+              h('option', { value: '', selected: !currentApartment }, 'Einzelraum'),
+              ...apartments.map((apartment) => h('option', { value: apartment.id, selected: apartment.id === currentApartment }, apartment.name)),
+            ),
           ),
         ),
         open,
@@ -131,14 +174,78 @@ export class ProjectsUI {
         );
       }));
 
+    const areas = new Map(projects.map((project) => [project.id, project.area]));
+    const apartmentCards = apartments.map((apartment) => {
+      const count = apartment.roomIds.length;
+      const area = apartment.roomIds.reduce((total, id) => total + (areas.get(id) ?? 0), 0);
+      const exportButton = button('Exportieren', () => {
+        const result = this.actions.exportApartment(apartment.id);
+        if (result) this.showErrors(error, [result]);
+      }, 'subtle', I.download);
+      exportButton.disabled = count === 0;
+      exportButton.setAttribute('aria-label', `Wohnung exportieren · ${apartment.name}`);
+      const dissolve = button('Auflösen', () => { this.actions.dissolveApartment(apartment.id); this.show(); }, 'subtle');
+      dissolve.title = 'Wohnung auflösen und ihre Räume als Einzelräume weiterführen';
+      return h('section', { class: 'project-apartment', 'aria-label': `Wohnung · ${apartment.name}` },
+        h('div', { class: 'project-apartment__head' }, h('div', null,
+          h('h4', null, apartment.name), h('p', null, `${count} ${count === 1 ? 'Raum' : 'Räume'} · ${formatNumber.format(area)} m²`)),
+          button('Raum hinzufügen', () => this.start(undefined, undefined, apartment.id), '', I.plus)),
+        grouped.get(apartment.id),
+        h('div', { class: 'project-card__actions' },
+          button('Umbenennen', () => this.showApartmentForm(apartment), 'subtle'), exportButton, dissolve),
+      );
+    });
     this.present(head,
-      h('div', { class: 'project-scroll project-dashboard' }, cards, error,
+      h('div', { class: 'project-scroll project-dashboard' }, backup, error,
+        h('div', { class: 'project-apartment__head' }, h('h3', { class: 'project-section-title' }, 'Wohnungen'),
+          button('Neue Wohnung', () => this.showApartmentForm(), '', I.plus)),
+        ...apartmentCards,
+        cards.childElementCount > 0 && h('h3', { class: 'project-section-title' }, 'Einzelräume'), cards,
         h('h3', { class: 'project-section-title' }, 'Beispielprojekte'),
-        h('p', { class: 'project-guidance' }, 'Fügt eine neue Kopie hinzu. Deine Projekte bleiben unverändert.'),
         examples),
       h('div', { class: 'project-footer' }, button('Schließen', () => this.dialog.close(), 'subtle'),
         legalLinks('legal-links project-legal'),
         button('Neues Projekt', () => this.start(), 'primary', I.plus)),
+    );
+  }
+
+  private backupActions(error: HTMLElement) {
+    const picker = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
+    const restore = button('Sicherung importieren', () => picker.click(), '', I.upload);
+    picker.addEventListener('change', async () => {
+      const file = picker.files?.[0];
+      picker.value = '';
+      if (!file) return;
+      restore.disabled = true;
+      error.hidden = true;
+      try {
+        const text = await file.text();
+        if (!this.dialog.open || !picker.isConnected) return;
+        this.dialog.inert = true;
+        const preventCancel = (event: Event) => event.preventDefault();
+        this.dialog.addEventListener('cancel', preventCancel);
+        let result;
+        try {
+          result = await this.actions.importBackup(text);
+        } finally {
+          this.dialog.inert = false;
+          this.dialog.removeEventListener('cancel', preventCancel);
+        }
+        if (result) this.showErrors(error, [result]);
+        else this.finish();
+      } catch {
+        if (this.dialog.open && picker.isConnected) this.showErrors(error, ['Die Sicherung konnte nicht importiert werden.']);
+      } finally {
+        restore.disabled = false;
+      }
+    });
+    return h('div', { class: 'project-backup' },
+      h('div', { class: 'project-backup__actions' },
+        button('Alle Projekte exportieren', () => this.actions.exportBackup(), '', I.download),
+        restore,
+        picker,
+      ),
+      h('p', { class: 'project-guidance' }, 'Der Import fügt die gesicherten Projekte als Kopien hinzu.'),
     );
   }
 
@@ -152,11 +259,12 @@ export class ProjectsUI {
     if (setup) this.start(setup, id);
   }
 
-  private start(existing?: ProjectSetup, id?: string) {
+  private start(existing?: ProjectSetup, id?: string, apartmentId?: string) {
     this.draft = existing ? structuredClone(existing) : {
       name: '', width: 400, length: 500, height: 260, shape: 'rectangle', template: 'empty', openings: [],
     };
     this.editing = id;
+    this.draftApartmentId = apartmentId;
     this.step = 0;
     this.selectedOpening = -1;
     this.showStep();
@@ -167,7 +275,9 @@ export class ProjectsUI {
     const steps = this.editing ? STEPS.slice(0, 2) : STEPS;
     const current = steps[this.step];
     const error = this.errorBox();
-    const head = this.editing ? this.head('Raum bearbeiten', setup.name) : this.head('Neues Projekt');
+    const apartment = this.draftApartmentId && this.actions.listApartments().find((entry) => entry.id === this.draftApartmentId);
+    const head = this.editing ? this.head('Raum bearbeiten', setup.name)
+      : apartment ? this.head('Neuer Raum', apartment.name) : this.head('Neues Projekt');
     const title = h('h3', { class: 'project-step-title', tabindex: '-1' }, current);
     const previewArea = h('span', { class: 'project-area' });
     const preview = h('aside', { class: 'project-preview', 'aria-label': 'Grundrissvorschau' },
@@ -178,7 +288,7 @@ export class ProjectsUI {
     );
     const updatePreview = () => {
       const selected = this.step === 1 ? setup.openings[this.selectedOpening] : undefined;
-      this.preview.draw(setup, selected?.wall);
+      this.preview.draw(setup, selected?.wall, this.step === 0 && setup.shape === 'polygon');
       const area = Math.abs(signedArea(projectPolygon(setup))) / 10_000;
       previewArea.textContent = Number.isFinite(area) && area > 0 ? `${formatNumber.format(area)} m²` : '–';
     };
@@ -198,7 +308,7 @@ export class ProjectsUI {
         this.showStep();
         return;
       }
-      const result = this.editing ? this.actions.editRoom(this.editing, request) : this.actions.create(request);
+      const result = this.editing ? this.actions.editRoom(this.editing, request) : this.actions.create(request, this.draftApartmentId);
       if (result) this.showErrors(error, [result]);
       else this.finish();
     } },
@@ -213,16 +323,18 @@ export class ProjectsUI {
           else { this.step--; this.showStep(); }
         }, 'subtle'),
         h('button', { type: 'submit', class: 'project-btn primary' },
-          this.step < steps.length - 1 ? 'Weiter' : this.editing ? 'Raum aktualisieren' : 'Projekt anlegen'),
+          this.step < steps.length - 1 ? 'Weiter' : this.editing ? 'Raum aktualisieren' : apartment ? 'Raum anlegen' : 'Projekt anlegen'),
       ),
     );
     this.present(head, form);
+    this.bindPreviewDrag(setup, form, updatePreview);
     if (focusSelector) form.querySelector<HTMLElement>(focusSelector)?.focus();
     else title.focus();
     updatePreview();
   }
 
   private roomFields(setup: ProjectSetup, updatePreview: () => void) {
+    const free = setup.shape === 'polygon';
     const fields = [
       h('p', { class: 'project-guidance' }, 'Miss die Abstände zwischen den Innenwänden.'),
       ...(!this.editing ? [this.nameField(setup.name, (value) => { setup.name = value; })] : []),
@@ -230,24 +342,36 @@ export class ProjectsUI {
         h('select', { name: 'shape', onchange: (event: Event) => {
           const value = (event.target as HTMLSelectElement).value as NonNullable<ProjectSetup['shape']>;
           if (value === setup.shape || (value === 'rectangle' && !setup.shape)) return;
-          for (const opening of setup.openings) opening.wall = mapWallToShape(opening.wall, setup.shape, value);
+          const before = projectPolygon(setup);
+          const oldShape = setup.shape;
+          if (value === 'polygon') setup.polygon = structuredClone(before);
+          if (free) {
+            const bounds = bbox(before);
+            setup.width = bounds.maxX - bounds.minX;
+            setup.length = bounds.maxZ - bounds.minZ;
+          }
           setup.shape = value;
-          if (value !== 'rectangle') {
+          if (value === 'lShape' || value === 'chamfer') {
             setup.notchWidth = validNotch(setup.width);
             setup.notchLength = validNotch(setup.length);
+          }
+          if (free) setup.openings = setup.openings.map((opening) => moveOpeningToContour(opening, before, projectPolygon(setup)));
+          else if (value !== 'polygon') {
+            for (const opening of setup.openings) opening.wall = mapWallToShape(opening.wall, oldShape, value);
           }
           this.showStep('select[name="shape"]');
         } },
           h('option', { value: 'rectangle', selected: !setup.shape || setup.shape === 'rectangle' }, 'Rechteckig'),
           h('option', { value: 'lShape', selected: setup.shape === 'lShape' }, 'L-förmig'),
           h('option', { value: 'chamfer', selected: setup.shape === 'chamfer' }, 'Mit schräger Ecke'),
+          h('option', { value: 'polygon', selected: free }, 'Freier Grundriss'),
         )),
       h('div', { class: 'project-fields three' },
-        this.numberField('Breite', setup.width, PROJECT_LIMITS.minSide, PROJECT_LIMITS.maxSide, (value) => {
+        !free && this.numberField('Breite', setup.width, PROJECT_LIMITS.minSide, PROJECT_LIMITS.maxSide, (value) => {
           setup.width = value;
           updatePreview();
         }),
-        this.numberField('Tiefe', setup.length, PROJECT_LIMITS.minSide, PROJECT_LIMITS.maxSide, (value) => {
+        !free && this.numberField('Tiefe', setup.length, PROJECT_LIMITS.minSide, PROJECT_LIMITS.maxSide, (value) => {
           setup.length = value;
           updatePreview();
         }),
@@ -256,6 +380,7 @@ export class ProjectsUI {
         }),
       ),
     ];
+    if (free) fields.push(...this.cornerFields(setup, updatePreview));
     if (setup.shape === 'chamfer') fields.push(
       h('p', { class: 'project-guidance' }, 'Breite und Tiefe sind die längsten Wände. Die schräge Wand liegt unten links und verbindet die untere mit der linken Wand.'),
       h('div', { class: 'project-fields' },
@@ -285,6 +410,90 @@ export class ProjectsUI {
     return fields;
   }
 
+  private cornerFields(setup: ProjectSetup, updatePreview: () => void) {
+    const corners = setup.polygon ?? [];
+    const topology = (points: V2[]) => {
+      setup.openings = setup.openings.map((opening) => moveOpeningToContour(opening, corners, points));
+      setup.polygon = points;
+      this.showStep();
+    };
+    return [
+      h('p', { class: 'project-guidance' }, 'Ziehe die Ecken in der Vorschau oder gib ihre Koordinaten im Uhrzeigersinn ein. Jede Wand beginnt an der gleich nummerierten Ecke.'),
+      h('div', { class: 'project-corners' }, ...corners.map((point, index) => h('fieldset', { class: 'project-corner' },
+        h('legend', null, `Ecke ${index + 1}`),
+        h('div', { class: 'project-fields' },
+          this.numberField('X', point[0], -10000, 10000, (value) => { point[0] = value; updatePreview(); }, `corner-x-${index}`),
+          this.numberField('Z', point[1], -10000, 10000, (value) => { point[1] = value; updatePreview(); }, `corner-z-${index}`),
+        ),
+        h('div', { class: 'project-opening-actions' },
+          corners.length < 64 && button('Ecke danach einfügen', () => {
+            const added = lerp2(point, corners[(index + 1) % corners.length], 0.5);
+            topology([...corners.slice(0, index + 1), added, ...corners.slice(index + 1)]);
+          }, 'subtle', I.plus),
+          corners.length > 3 && button('Entfernen', () => topology(corners.filter((_, n) => n !== index)), 'subtle', I.trash),
+        ),
+      ))),
+    ];
+  }
+
+  private bindPreviewDrag(setup: ProjectSetup, form: HTMLElement, updatePreview: () => void) {
+    const canvas = this.preview.canvas;
+    const corners = this.step === 0 && setup.shape === 'polygon' ? setup.polygon : undefined;
+    const opening = this.step === 1 ? setup.openings[this.selectedOpening] : undefined;
+    canvas.style.touchAction = corners || opening ? 'none' : '';
+    canvas.style.cursor = corners || opening ? 'grab' : '';
+    let update: ((event: PointerEvent) => void) | undefined;
+    const setInput = (name: string, value: number) => {
+      const input = form.querySelector<HTMLInputElement>(`input[name="${name}"]`);
+      if (input) input.value = String(value);
+    };
+    canvas.onpointerdown = (event) => {
+      if (event.button !== 0) return;
+      const geometry = this.preview.pointerGeometry();
+      if (!geometry) return;
+      const origin = geometry.toWorld(event);
+      const corner = corners?.findIndex((point) => dist(origin, point) <= geometry.tolerance) ?? -1;
+      if (corner >= 0 && corners) {
+        const point = corners[corner];
+        const initial = [...point] as V2;
+        update = (move) => {
+          const target = add(initial, sub(geometry.toWorld(move), origin));
+          point[0] = Math.round(target[0]);
+          point[1] = Math.round(target[1]);
+          setInput(`corner-x-${corner}`, point[0]);
+          setInput(`corner-z-${corner}`, point[1]);
+        };
+      } else if (opening) {
+        const points = projectPolygon(setup);
+        const start = points[opening.wall];
+        if (!start) return;
+        const edge = sub(points[(opening.wall + 1) % points.length], start);
+        const direction = norm(edge);
+        const center = add(start, mul(direction, opening.offset + opening.width / 2));
+        if (dist(center, origin) > Math.max(geometry.tolerance, opening.width / 2)) return;
+        const initial = opening.offset;
+        update = (move) => {
+          const offset = Math.round(initial + dot(sub(geometry.toWorld(move), origin), direction));
+          opening.offset = Math.max(PROJECT_LIMITS.openingEdge, Math.min(Math.floor(Math.hypot(...edge) - opening.width - PROJECT_LIMITS.openingEdge), offset));
+          setInput('opening-offset', opening.offset);
+        };
+      }
+      if (!update) return;
+      event.preventDefault();
+      canvas.setPointerCapture(event.pointerId);
+      canvas.style.cursor = 'grabbing';
+    };
+    canvas.onpointermove = (event) => {
+      if (!update) return;
+      update(event);
+      updatePreview();
+    };
+    canvas.onlostpointercapture = () => {
+      update = undefined;
+      canvas.style.cursor = 'grab';
+    };
+  }
+
   private openingFields(setup: ProjectSetup, updatePreview: () => void, error: HTMLElement) {
     const walls = projectWalls(setup);
     const points = projectPolygon(setup);
@@ -302,7 +511,7 @@ export class ProjectsUI {
     };
     const openingList = h('div', { class: 'project-opening-list', 'aria-label': 'Öffnungen bearbeiten' },
       ...setup.openings.map((op, index) => {
-        const item = button(`${openingName(op.kind)} ${index + 1}`, () => {
+        const item = button(`${openingName(op)} ${index + 1}`, () => {
           this.selectedOpening = index;
           this.showStep('[aria-pressed="true"]');
         }, '', op.kind === 'door' ? I.home : I.window);
@@ -326,7 +535,18 @@ export class ProjectsUI {
     ];
     if (selected) {
       const isDoor = selected.kind === 'door';
+      const styles: Array<[ProjectOpening['style'] | '', string]> = isDoor
+        ? [['', 'Nach innen'], ['outward', 'Nach außen'], ['sliding', 'Schiebetür'], ['passage', 'Durchgang ohne Tür']]
+        : [['', 'Drehfenster'], ['tiltTurn', 'Drehkippfenster']];
       fields.push(h('div', { class: 'project-opening-editor' },
+        h('label', { class: 'project-field' }, 'Öffnungsart',
+          h('select', { name: 'opening-style', onchange: (event: Event) => {
+            const value = (event.target as HTMLSelectElement).value as ProjectOpening['style'] | '';
+            selected.style = value || undefined;
+            this.showStep('select[name="opening-style"]');
+          } }, ...styles.map(([value, name]) =>
+            h('option', { value, selected: (selected.style ?? '') === value }, name))),
+        ),
         h('label', { class: 'project-field' }, 'Wand',
           h('select', { name: 'wall', onchange: (event: Event) => {
             selected.wall = Number((event.target as HTMLSelectElement).value);
@@ -343,7 +563,7 @@ export class ProjectsUI {
           this.numberField('Abstand vom Wandanfang', selected.offset, PROJECT_LIMITS.openingEdge, PROJECT_LIMITS.maxSide, (value) => {
             selected.offset = value;
             updatePreview();
-          }),
+          }, 'opening-offset'),
           this.numberField('Breite', selected.width, isDoor ? 50 : 30, PROJECT_LIMITS.maxSide, (value) => {
             selected.width = value;
             updatePreview();
@@ -352,7 +572,7 @@ export class ProjectsUI {
             selected.height = value;
           }),
           isDoor
-            ? h('label', { class: 'project-field' }, 'Türanschlag',
+            ? selected.style !== 'passage' && h('label', { class: 'project-field' }, selected.style === 'sliding' ? 'Schieberichtung' : 'Türanschlag',
               h('select', { onchange: (event: Event) => {
                 selected.hinge = (event.target as HTMLSelectElement).value === 'end' ? 'end' : 'start';
                 updatePreview();
@@ -399,6 +619,29 @@ export class ProjectsUI {
     ];
   }
 
+  private showApartmentForm(apartment?: ApartmentRecord) {
+    const error = this.errorBox();
+    let name = apartment?.name ?? '';
+    const form = h('form', { class: 'project-form', onsubmit: (event: Event) => {
+      event.preventDefault();
+      const result = apartment ? this.actions.renameApartment(apartment.id, name) : this.actions.createApartment(name);
+      if (result) this.showErrors(error, [result]);
+      else this.show();
+    } },
+      h('div', { class: 'project-scroll project-name-form' },
+        h('label', { class: 'project-field' }, 'Wohnungsname',
+          h('input', { type: 'text', value: name, maxlength: NAME_LENGTH, required: true,
+            oninput: (event: Event) => { name = (event.target as HTMLInputElement).value; } })),
+        error),
+      h('div', { class: 'project-footer' }, button('Projektübersicht', () => this.show(), 'subtle'),
+        h('button', { type: 'submit', class: 'project-btn primary' }, apartment ? 'Speichern' : 'Wohnung anlegen')),
+    );
+    this.present(this.head(apartment ? 'Wohnung umbenennen' : 'Neue Wohnung'), form);
+    const input = form.querySelector('input')!;
+    input.focus();
+    input.select();
+  }
+
   private showNameForm(project: ProjectSummary, mode: 'rename' | 'duplicate') {
     const duplicate = mode === 'duplicate';
     const title = duplicate ? 'Projekt duplizieren' : 'Projekt umbenennen';
@@ -441,10 +684,10 @@ export class ProjectsUI {
     );
   }
 
-  private numberField(label: string, value: number, min: number, max: number, update: (value: number) => void) {
+  private numberField(label: string, value: number, min: number, max: number, update: (value: number) => void, name?: string) {
     return h('label', { class: 'project-field' }, label,
       h('span', { class: 'project-field__unit' },
-        h('input', { type: 'number', inputmode: 'decimal', required: true, min, max, step: 'any',
+        h('input', { type: 'number', inputmode: 'decimal', name, required: true, min, max, step: 'any',
           value: Number.isFinite(value) ? String(value) : '', oninput: (event: Event) => update((event.target as HTMLInputElement).valueAsNumber) }),
         h('span', null, 'cm'),
       ),

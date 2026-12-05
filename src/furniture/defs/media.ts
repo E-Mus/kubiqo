@@ -36,6 +36,7 @@ export const mediaShelf: FurnitureDef = {
   description: 'Tiefes Wandbrett auf Schwerlastkonsolen für Beamer, Konsole und Zubehör. Ersetzt die Deckenhalterung. Darunter optional eine Bilderwand und ein LED-Streifen.',
   defaultName: 'Medienbrett',
   wallGap: 0,
+  placement: { zone: 'wall', backToWall: true, priority: 50 },
   variants: [
     { group: 'Material', label: 'Eiche Leimholz', params: { material: 'oak' } },
     { group: 'Material', label: 'Gerüstbohle', params: { material: 'weatheredWood' } },

@@ -15,5 +15,6 @@
     "skipLibCheck": true,
     "types": []
   },
-  "include": ["src", "scripts"]
+  "include": ["src", "scripts"],
+  "exclude": ["src/layouts/presets.ts", "scripts/plate-calc.ts", "scripts/export-olli.ts"]
 }

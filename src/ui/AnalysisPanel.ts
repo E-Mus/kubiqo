@@ -89,7 +89,7 @@ export class AnalysisPanel {
     cinema.push(h('p', { class: 'muted small' }, 'Epson EH-TW4400 laut Anleitung: 100″ (221 × 125 cm) bei 298–636 cm, Projektionsverhältnis 1,35–2,87, Lens Shift ±96 % vertikal / ±47 % horizontal.'));
     cinema.push(toggleField('Lichtkegel anzeigen', s.showBeam, (v) => this.p.setSettings({ showBeam: v })));
     cinema.push(toggleField('Sichtachsen anzeigen', s.showSightlines, (v) => this.p.setSettings({ showSightlines: v })));
-    if (pr || !this.p.isCustomProject) this.el.append(section('Heimkino', cinema));
+    if (pr || this.p.plan.items.some((item) => item.visible && item.type === 'projector')) this.el.append(section('Heimkino', cinema));
 
     // Ergonomie
     const e = r.ergo;
@@ -99,8 +99,8 @@ export class AnalysisPanel {
         ['Tischhöhe', `${cm(e.height)} (empfohlen ≈ ${cm(e.recommended)})`],
       ];
       if (e.hasMonitor) rows.push(['Monitor-Oberkante', `${cm(e.monitorTop)} · Augenhöhe ≈ ${cm(e.eyeHeight)}`]);
-      if (!this.p.isCustomProject || e.maxHeight > e.height) rows.push(['Max. Tischhöhe', `${cm(e.maxHeight)}${e.maxHeightLimiter ? ` – ${e.maxHeightLimiter}` : ''}`]);
-      if (!this.p.isCustomProject || e.underBed) rows.push(['Unter dem Hochbett', e.underBed ? 'ja' : 'nein']);
+      if (e.maxHeight > e.height || e.maxHeightLimiter) rows.push(['Max. Tischhöhe', `${cm(e.maxHeight)}${e.maxHeightLimiter ? ` – ${e.maxHeightLimiter}` : ''}`]);
+      if (e.underBed) rows.push(['Unter dem Hochbett', e.underBed ? 'ja' : 'nein']);
       if (Number.isFinite(e.windowDistance)) rows.push(['Tageslicht', `${e.lightSide} · ${cm(e.windowDistance)} zum Fenster`]);
       rows.push(['Bewegungsfläche', cm(e.chairDepth)]);
       this.el.append(section('Arbeitsplatz', [table(rows)], { open: false }));

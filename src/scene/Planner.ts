@@ -6,19 +6,22 @@ import { nextFrame } from '../ui/Loader';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import type { FurnitureType, ItemState, Params, PlanState, Settings, ToolMode, V2, V3, ViewMode } from '../core/types';
 import { add, dot, mul, norm, raySegment, rotFacing, rotY, sub } from '../core/math2d';
-import { cloneRoomConfig, resolveRoom, type ResolvedRoom, type RoomConfig, type Segment } from '../config/room';
+import { cloneRoomConfig, hasEditableContour, resolveRoom, type ResolvedRoom, type RoomConfig, type Segment } from '../config/room';
 import { Emitter, History, mergeRoom, download, downloadDataURL, normalizePlan, uid, EXPORT_FORMAT, type ExportFile, type SavedVariant } from '../core/store';
-import { createExampleProject, createProjectRoom, getProjectSetup, newProjectSettings, openProjectWorkspace, projectSummaries, validateProjectSetup, writeProjectWorkspace, type ProjectRecord, type ProjectSetup } from '../core/projects';
-import { findFreeSpot } from '../layouts/placement';
+import { createExampleProject, createProjectRoom, getProjectSetup, newProjectSettings, projectSummaries, validateProjectSetup, type ProjectRecord, type ProjectSetup, type ProjectWorkspace } from '../core/projects';
+import { apartmentWorkspace, parseProjectBackup, restoreProjectBackup, serializeProjectBackup } from '../core/projectBackup';
+import type { openWorkspaceStorage, WorkspaceStorage, WorkspaceStorageStatus } from '../core/workspaceStorage';
+import { alignOffsets, copyObjects, distributeOffsets, namedCopy, type EditAxis, type EditEdge, type ItemFootprint } from '../core/editing';
+import { findFreeSpot, placeItem } from '../layouts/placement';
 import { buildStarterPlan } from '../layouts/starters';
-import { buildItem, collidersFor, getDef, withDefaults } from '../furniture/registry';
+import { buildItem, collidersFor, getDef, itemBuildContext, withDefaults } from '../furniture/registry';
 import type { BuildContext } from '../furniture/types';
 import { analyzePlan, aimRotation, buildCtx, screenRect, type Report } from '../analysis/analysis';
 import { allWorldBoxes, effectiveY, itemWorldBoxes, leafFreeFraction, localToWorld, localToWorld3 } from '../collision/collision';
 import { pointInPolygon } from '../core/math2d';
 import { MaterialLibrary } from '../render/materials';
 import { Viewport } from '../render/Viewport';
-import { buildRoom, type LeafView, type RoomView } from '../room/RoomBuilder';
+import { buildRoom, positionLeaf, type LeafView, type RoomView } from '../room/RoomBuilder';
 import { CameraRig, isTyping } from './CameraRig';
 import { Overlays } from './Overlays';
 import { maximizeCinema } from '../analysis/cinemaAssist';
@@ -34,7 +37,9 @@ export interface PlannerEvents extends Record<string, unknown> {
   view: ViewMode;
   tool: ToolMode;
   history: { canUndo: boolean; canRedo: boolean };
+  clipboard: boolean;
   variants: SavedVariant[];
+  storage: WorkspaceStorageStatus;
   toast: { text: string; kind?: 'info' | 'error' | 'ok' };
   cursor: V2 | null;
   measure: number;
@@ -50,6 +55,16 @@ interface ItemObject {
   fx: ItemFx;
 }
 
+export type GapSide = 'left' | 'right' | 'front' | 'back';
+
+interface SelectionGap {
+  side: GapSide;
+  from: V2;
+  direction: V2;
+  metres: number;
+  height: number;
+}
+
 export class Planner extends Emitter<PlannerEvents> {
   readonly viewport: Viewport;
   readonly rig: CameraRig;
@@ -59,12 +74,15 @@ export class Planner extends Emitter<PlannerEvents> {
   room: ResolvedRoom;
   plan: PlanState;
   settings: Settings;
-  selection: string | null = null;
+  private selectedIds: string[] = [];
+  get selection() { return this.selectedIds.at(-1) ?? null; }
+  get selectionIds(): readonly string[] { return this.selectedIds; }
   tool: ToolMode = 'select';
   report: Report | null = null;
   variants: SavedVariant[];
   readonly showProjectWelcome: boolean;
-  private workspace: ReturnType<typeof openProjectWorkspace>['workspace'];
+  private workspace: ProjectWorkspace;
+  private readonly workspaceStore: WorkspaceStorage;
   measurements: { a: V3; b: V3 }[] = [];
   private measurePending: V3 | null = null;
   private history = new History();
@@ -73,12 +91,15 @@ export class Planner extends Emitter<PlannerEvents> {
   private items = new Map<string, ItemObject>();
   private itemsRoot = new THREE.Group();
   private gizmo: TransformControls;
-  private selectionBox: THREE.LineSegments;
+  private selectionBox = new THREE.Group();
+  private selectionOutline: THREE.LineSegments;
+  private objectClipboard: { projectId: string; items: ItemState[] } | null = null;
   private grid: THREE.Group;
   private raycaster = new THREE.Raycaster();
   private editSnapshot: { plan: string; room: string } | null = null;
   private drag: { id: string; offset: V2; moved: boolean } | null = null;
   private pointerDown: { pointerId: number; x: number; y: number; hit: string | null } | null = null;
+  private marquee: HTMLDivElement | null = null;
   private pointerMove: PointerEvent | null = null;
   private transformActive = false;
   private analysisTimer = 0;
@@ -91,12 +112,15 @@ export class Planner extends Emitter<PlannerEvents> {
   private startedAt = performance.now();
   private lastLightFrame = -Infinity;
   private persistTimer = 0;
+  private pendingEdit = false;
+  private restoringBackup = false;
 
-  constructor(private container: HTMLElement) {
+  constructor(private container: HTMLElement, opened: Awaited<ReturnType<typeof openWorkspaceStorage>>) {
     super();
     this.viewport = new Viewport(container);
-    const { workspace, welcome } = openProjectWorkspace();
+    const { workspace, welcome, store } = opened;
     this.workspace = workspace;
+    this.workspaceStore = store;
     this.showProjectWelcome = welcome;
     const project = workspace.projects.find((p) => p.id === workspace.activeId)!;
     this.settings = project.settings;
@@ -104,8 +128,24 @@ export class Planner extends Emitter<PlannerEvents> {
     this.room = resolveRoom(this.roomConfig);
     this.variants = project.variants;
     this.plan = project.plan;
-    window.addEventListener('pagehide', () => this.flushProject());
-    this.persist();
+    const checkpoint = () => {
+      if (this.persistTimer) this.flushProject();
+      this.workspaceStore.preservePending();
+    };
+    window.addEventListener('pagehide', checkpoint);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') checkpoint();
+    });
+    let problem: WorkspaceStorageStatus['problem'];
+    store.on('status', (status) => {
+      this.emit('storage', status);
+      if (status.problem && status.problem !== problem) {
+        this.emit('toast', { text: status.problem === 'conflict'
+          ? 'Ein anderer Tab hat Projekte gespeichert. Sichere deinen Arbeitsstand vor dem Neuladen.'
+          : 'Der Browserspeicher konnte nicht schreiben. Sichere deine Projekte als JSON.', kind: 'error' });
+      }
+      problem = status.problem;
+    });
 
     const scene = this.viewport.scene;
     this.itemsRoot.name = 'Möbel';
@@ -132,8 +172,12 @@ export class Planner extends Emitter<PlannerEvents> {
     scene.add(helper);
     this.rig.blockLook = () => this.gizmo.dragging || this.tool === 'measure';
 
-    this.selectionBox = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0x0a84ff, depthTest: false, transparent: true, opacity: 0.9 }));
-    this.selectionBox.renderOrder = 10;
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    this.selectionOutline = new THREE.LineSegments(new THREE.EdgesGeometry(unitBox), new THREE.LineBasicMaterial({ color: 0x0a84ff, depthTest: false, transparent: true, opacity: 0.9 }));
+    unitBox.dispose();
+    this.selectionOutline.renderOrder = 10;
+    this.selectionOutline.userData.noPick = true;
+    this.selectionOutline.userData.noAO = true;
     this.selectionBox.visible = false;
     this.selectionBox.userData.noPick = true;
     this.selectionBox.userData.noAO = true;
@@ -147,7 +191,7 @@ export class Planner extends Emitter<PlannerEvents> {
     this.buildRoomView();
     this.syncItems();
     this.applySettings();
-    this.rig.setMode(this.isCustomProject ? 'top' : 'perspective');
+    this.rig.setMode(this.canEditContour ? 'top' : 'perspective');
     this.updateGizmoCamera();
     this.bindPointer();
     this.bindKeys();
@@ -182,7 +226,7 @@ export class Planner extends Emitter<PlannerEvents> {
       this.buildRoomView();
       this.emit('room', this.room);
     }
-    if (this.selection && !this.getItem(this.selection)) this.select(null);
+    this.replaceSelection(this.selectedIds.filter((id) => this.getItem(id)));
     this.afterPlanChange();
   }
 
@@ -237,18 +281,23 @@ export class Planner extends Emitter<PlannerEvents> {
   }
 
   private persist() {
+    this.pendingEdit = true;
     clearTimeout(this.persistTimer);
     this.persistTimer = window.setTimeout(() => this.flushProject(), 150);
   }
 
-  private flushProject() {
+  private flushProject(edited = false) {
     clearTimeout(this.persistTimer);
+    this.persistTimer = 0;
+    if (this.restoringBackup) return;
     const p = this.activeProject;
     Object.assign(p, { plan: this.plan, room: this.roomConfig, variants: this.variants, settings: this.settings });
-    if (!writeProjectWorkspace(this.workspace)) {
-      this.emit('toast', { text: 'Speicher voll oder gesperrt. Sichere dieses Projekt als JSON.', kind: 'error' });
-    }
+    const purpose = edited || this.pendingEdit ? 'change' : 'checkpoint';
+    this.pendingEdit = false;
+    void this.workspaceStore.save(this.workspace, purpose);
   }
+
+  storageStatus() { return this.workspaceStore.status(); }
 
   private emitHistory() {
     this.emit('history', { canUndo: this.history.canUndo, canRedo: this.history.canRedo });
@@ -271,12 +320,61 @@ export class Planner extends Emitter<PlannerEvents> {
     return this.workspace.projects.find((project) => project.id === this.workspace.activeId)!;
   }
 
-  get isCustomProject() { return this.roomConfig.layout === 'custom'; }
+  get canEditContour() { return hasEditableContour(this.roomConfig); }
+  get projectName() { return this.activeProject.name; }
+
+  private workspaceSnapshot() {
+    const projects = this.workspace.projects.map((p) => p.id === this.workspace.activeId
+      ? { ...p, room: this.roomConfig, plan: this.plan, settings: this.settings, variants: this.variants }
+      : p);
+    return { ...this.workspace, projects };
+  }
 
   listProjects() {
-    const projects = this.workspace.projects.map((p) => p.id === this.workspace.activeId
-      ? { ...p, room: this.roomConfig, plan: this.plan } : p);
-    return projectSummaries({ ...this.workspace, projects });
+    return projectSummaries(this.workspaceSnapshot());
+  }
+
+  listApartments() {
+    return (this.workspace.apartments ?? []).map(({ id, name, roomIds }) => ({ id, name, roomIds: [...roomIds] }));
+  }
+
+  createApartment(name: string) {
+    name = name.trim();
+    if (!name || name.length > 80) return 'Gib der Wohnung einen Namen mit höchstens 80 Zeichen.';
+    (this.workspace.apartments ??= []).push({ id: uid('wohnung'), name, roomIds: [] });
+    this.apartmentsChanged();
+  }
+
+  renameApartment(id: string, name: string) {
+    name = name.trim();
+    if (!name || name.length > 80) return 'Gib der Wohnung einen Namen mit höchstens 80 Zeichen.';
+    const apartment = this.workspace.apartments?.find((entry) => entry.id === id);
+    if (!apartment) return 'Diese Wohnung gibt es nicht mehr.';
+    if (apartment.name === name) return;
+    apartment.name = name;
+    this.apartmentsChanged();
+  }
+
+  dissolveApartment(id: string) {
+    this.workspace.apartments = this.workspace.apartments?.filter((entry) => entry.id !== id);
+    this.apartmentsChanged();
+  }
+
+  assignRoomToApartment(projectId: string, apartmentId?: string) {
+    if (!this.workspace.projects.some((project) => project.id === projectId)) return 'Dieses Projekt gibt es nicht mehr.';
+    const apartments = this.workspace.apartments ?? [];
+    const target = apartments.find((entry) => entry.id === apartmentId);
+    if (apartmentId && !target) return 'Diese Wohnung gibt es nicht mehr.';
+    const previous = apartments.find((entry) => entry.roomIds.includes(projectId));
+    if (previous === target) return;
+    if (previous) previous.roomIds = previous.roomIds.filter((id) => id !== projectId);
+    target?.roomIds.push(projectId);
+    this.apartmentsChanged();
+  }
+
+  private apartmentsChanged() {
+    this.flushProject(true);
+    this.emit('project', this.workspace.activeId);
   }
 
   getProjectRoom(id: string) {
@@ -284,11 +382,14 @@ export class Planner extends Emitter<PlannerEvents> {
     if (p) return getProjectSetup(p.name, p.id === this.workspace.activeId ? this.roomConfig : p.room);
   }
 
-  createProject(setup: ProjectSetup) {
+  createProject(setup: ProjectSetup, apartmentId?: string) {
+    if (apartmentId && !this.workspace.apartments?.some((apartment) => apartment.id === apartmentId)) {
+      return 'Diese Wohnung gibt es nicht mehr.';
+    }
     const room = createProjectRoom(setup);
     const settings = newProjectSettings();
     const { plan, skipped } = buildStarterPlan(setup, resolveRoom(room), settings);
-    this.addProject({ id: uid('project'), name: setup.name.trim(), room, plan, settings, variants: [] });
+    this.addProject({ id: uid('project'), name: setup.name.trim(), room, plan, settings, variants: [] }, apartmentId);
     if (skipped.length) this.emit('toast', { text: `Kein freier Platz für ${skipped.join(', ')}` });
   }
 
@@ -311,8 +412,10 @@ export class Planner extends Emitter<PlannerEvents> {
       this.openProject(next.id);
     }
     this.workspace.projects = this.workspace.projects.filter((p) => p.id !== id);
+    const apartment = this.workspace.apartments?.find((entry) => entry.roomIds.includes(id));
+    if (apartment) apartment.roomIds = apartment.roomIds.filter((roomId) => roomId !== id);
     this.projectHistories.delete(id);
-    this.flushProject();
+    this.flushProject(true);
     this.emit('project', this.workspace.activeId);
     this.emit('toast', { text: `„${name}“ gelöscht`, kind: 'ok' });
   }
@@ -320,29 +423,34 @@ export class Planner extends Emitter<PlannerEvents> {
   duplicateProject(id: string, name: string) {
     this.flushProject();
     const project = this.workspace.projects.find((p) => p.id === id);
-    if (project) this.addProject({ ...structuredClone(project), id: uid('project'), name: name.trim() });
+    const apartmentId = this.workspace.apartments?.find((entry) => entry.roomIds.includes(id))?.id;
+    if (project) this.addProject({ ...structuredClone(project), id: uid('project'), name: name.trim() }, apartmentId);
   }
 
   renameProject(id: string, name: string) {
     const project = this.workspace.projects.find((p) => p.id === id);
     if (!project || !name.trim()) return;
     project.name = name.trim();
-    this.flushProject();
+    this.flushProject(true);
     this.emit('project', this.workspace.activeId);
   }
 
   editProjectRoom(id: string, setup: ProjectSetup) {
     const project = this.workspace.projects.find((p) => p.id === id);
-    if (!project || (id === this.workspace.activeId ? !this.isCustomProject : project.room.layout !== 'custom')) return;
+    if (!project || !hasEditableContour(id === this.workspace.activeId ? this.roomConfig : project.room)) return;
     const room = createProjectRoom({ ...setup, name: project.name }, id === this.workspace.activeId ? this.roomConfig : project.room);
+    const [constructionIssue] = resolveRoom(room).constructionErrors;
+    if (constructionIssue) return constructionIssue;
     if (id === this.workspace.activeId) this.setRoomConfig(room);
     else project.room = room;
-    this.flushProject();
+    this.flushProject(true);
     this.emit('project', this.workspace.activeId);
   }
 
-  private addProject(project: ProjectRecord) {
+  private addProject(project: ProjectRecord, apartmentId?: string) {
     this.workspace.projects.push(project);
+    this.workspace.apartments?.find((entry) => entry.id === apartmentId)?.roomIds.push(project.id);
+    this.pendingEdit = true;
     this.openProject(project.id);
   }
 
@@ -352,9 +460,16 @@ export class Planner extends Emitter<PlannerEvents> {
     if (!next) return;
     this.finishInteraction();
     this.flushProject();
+    this.activateProject(next);
+    this.flushProject();
+    this.emit('project', id);
+  }
+
+  private activateProject(next: ProjectRecord, workspace = this.workspace) {
     this.projectHistories.set(this.workspace.activeId, this.history);
-    this.history = this.projectHistories.get(id) ?? new History();
-    this.workspace.activeId = id;
+    this.history = this.projectHistories.get(next.id) ?? new History();
+    this.workspace = workspace;
+    this.workspace.activeId = next.id;
     this.timelapse = false;
     this.measurePending = null;
     this.measurements = [];
@@ -369,7 +484,7 @@ export class Planner extends Emitter<PlannerEvents> {
     this.buildRoomView();
     this.syncItems(true);
     this.applySettings();
-    if (this.isCustomProject) this.setView('top');
+    if (this.canEditContour) this.setView('top');
     else {
       this.rig.setMode('perspective', { eye: [4.6, 5.4, 8.9] });
       this.setView('perspective');
@@ -381,8 +496,6 @@ export class Planner extends Emitter<PlannerEvents> {
     this.emit('plan', this.plan);
     this.emitHistory();
     this.analyzeNow();
-    this.flushProject();
-    this.emit('project', id);
   }
 
   // ---------------------------------------------------------------------------
@@ -459,7 +572,8 @@ export class Planner extends Emitter<PlannerEvents> {
     const lightsOn = this.lightsOn();
     for (const it of this.plan.items) {
       seen.add(it.id);
-      const key = it.type + JSON.stringify(it.params) + ctx.ceiling + ctx.userHeight + (lightsOn ? 'L' : '');
+      const localContext = itemBuildContext(it, ctx);
+      const key = it.type + JSON.stringify(it.params) + localContext.ceiling + ctx.userHeight + (lightsOn ? 'L' : '');
       let obj = this.items.get(it.id);
       if (!obj || obj.key !== key || force) {
         if (obj) this.disposeItem(obj);
@@ -473,7 +587,7 @@ export class Planner extends Emitter<PlannerEvents> {
         const fxParts = collectFx(built.group);
         const fx: ItemFx = { ...fxParts, lights: [], order: 0 };
         if (lightsOn && def.lights) {
-          for (const l of def.lights(it.params, ctx)) {
+          for (const l of def.lights(it.params, localContext)) {
             if (l.virtual) { fx.lights.push({ light: new THREE.PointLight(0, 0), spec: l }); continue; }
             const pl = new THREE.PointLight(l.color, l.intensity, l.distance, 2);
             pl.position.set(...l.pos);
@@ -484,7 +598,7 @@ export class Planner extends Emitter<PlannerEvents> {
           }
         } else if (def.lights) {
           // Lichter aus: nur Glas/Glühen registrieren (dunkel)
-          for (const l of def.lights(it.params, ctx)) fx.lights.push({ light: new THREE.PointLight(0, 0), spec: l });
+          for (const l of def.lights(it.params, localContext)) fx.lights.push({ light: new THREE.PointLight(0, 0), spec: l });
         }
         obj = { root, inner: built.group, type: it.type, key, fx };
         this.items.set(it.id, obj);
@@ -563,9 +677,7 @@ export class Planner extends Emitter<PlannerEvents> {
   }
 
   private nextName(base: string) {
-    const names = new Set(this.plan.items.map((i) => i.name));
-    if (!names.has(base)) return base;
-    for (let n = 2; ; n++) if (!names.has(`${base} ${n}`)) return `${base} ${n}`;
+    return namedCopy(base, new Set(this.plan.items.map(({ name }) => name)));
   }
 
   addItem(type: FurnitureType, at?: V2) {
@@ -579,8 +691,17 @@ export class Planner extends Emitter<PlannerEvents> {
       visible: true,
       locked: false,
     };
-    const free = at ?? findFreeSpot(it, this.plan, this.room, this.ctx);
-    if (!free && this.isCustomProject) {
+    let free = at;
+    if (!free && this.canEditContour) {
+      const placement = placeItem(it, this.plan, this.room, this.ctx);
+      if (placement) {
+        free = [placement.x, placement.z];
+        it.rot = placement.rot;
+      }
+    } else if (!free) {
+      free = findFreeSpot(it, this.plan, this.room, this.ctx);
+    }
+    if (!free && this.canEditContour) {
       this.emit('toast', { text: `Kein freier Platz für ${def.label}`, kind: 'error' });
       return null;
     }
@@ -594,24 +715,63 @@ export class Planner extends Emitter<PlannerEvents> {
     return it.id;
   }
 
-  duplicate(id: string | null = this.selection) {
-    const src = this.getItem(id);
-    if (!src) return;
-    const copy: ItemState = { ...JSON.parse(JSON.stringify(src)), id: uid(src.type), name: this.nextName(src.name.replace(/ \d+$/, '')), locked: false };
-    const off = rotY([0.25, 0.25], 0);
-    copy.x += off[0];
-    copy.z += off[1];
-    this.mutate(() => { this.plan.items.push(copy); });
-    this.select(copy.id);
+  private selectedItems() {
+    return this.selectedIds.flatMap((id) => {
+      const item = this.getItem(id);
+      return item ? [item] : [];
+    });
   }
 
-  remove(id: string | null = this.selection) {
-    const it = this.getItem(id);
-    if (!it) return;
-    if (it.locked) { this.emit('toast', { text: `${it.name} ist gesperrt`, kind: 'error' }); return; }
-    this.mutate(() => { this.plan.items = this.plan.items.filter((i) => i.id !== id); });
-    if (this.selection === id) this.select(null);
-    this.emit('toast', { text: `${it.name} entfernt` });
+  private copyIntoPlan(items: readonly ItemState[], offset: V2) {
+    if (!items.length) return;
+    const copies = copyObjects(items, this.plan.items, offset, uid);
+    this.mutate(() => { this.plan.items.push(...copies); });
+    this.replaceSelection(copies.map(({ id }) => id));
+  }
+
+  duplicate(id?: string | null) {
+    const item = id ? this.getItem(id) : null;
+    const items = id === undefined ? this.selectedItems() : item ? [item] : [];
+    this.copyIntoPlan(items.map((source) => ({ ...source, name: source.name.replace(/ \d+$/, '') })), [0.25, 0.25]);
+  }
+
+  copySelection() {
+    const items = this.selectedItems();
+    if (!items.length) return false;
+    this.objectClipboard = { projectId: this.activeProject.id, items: structuredClone(items) };
+    this.emit('clipboard', true);
+    this.emit('toast', { text: items.length === 1 ? 'Objekt kopiert' : `${items.length} Objekte kopiert`, kind: 'ok' });
+    return true;
+  }
+
+  get canPasteObjects() { return this.objectClipboard !== null; }
+
+  pasteObjects() {
+    const clipboard = this.objectClipboard;
+    if (!clipboard) return false;
+    const { items, projectId } = clipboard;
+    const offset: V2 = [0.25, 0.25];
+    if (projectId !== this.activeProject.id) {
+      const { minX, minZ, maxX, maxZ } = this.room.bounds;
+      const center = this.selectionCenter(items);
+      offset[0] = (minX + maxX) / 2 - center[0];
+      offset[1] = (minZ + maxZ) / 2 - center[1];
+    }
+    this.copyIntoPlan(items, offset);
+    this.emit('toast', { text: items.length === 1 ? 'Objekt eingefügt' : `${items.length} Objekte eingefügt`, kind: 'ok' });
+    return true;
+  }
+
+  remove(id?: string | null) {
+    const individual = id ? this.getItem(id) : null;
+    const items = id === undefined ? this.selectedItems() : individual ? [individual] : [];
+    if (!items.length) return;
+    const locked = items.find((item) => item.locked);
+    if (locked) { this.emit('toast', { text: `${locked.name} ist gesperrt`, kind: 'error' }); return; }
+    const ids = new Set(items.map((item) => item.id));
+    this.mutate(() => { this.plan.items = this.plan.items.filter((item) => !ids.has(item.id)); });
+    this.replaceSelection(this.selectedIds.filter((id) => !ids.has(id)));
+    this.emit('toast', { text: items.length === 1 ? `${items[0].name} entfernt` : `${items.length} Objekte entfernt` });
   }
 
   updateItem(id: string, patch: Partial<Omit<ItemState, 'params'>> & { params?: Params }, opts: { live?: boolean } = {}) {
@@ -632,31 +792,112 @@ export class Planner extends Emitter<PlannerEvents> {
   }
 
   rotateSelected(deltaDeg: number) {
-    const it = this.getItem(this.selection);
-    if (!it || it.locked) return;
-    this.updateItem(it.id, { rot: normRot(it.rot + (deltaDeg * Math.PI) / 180) });
+    const items = this.selectedItems();
+    if (!items.length || items.some((item) => item.locked)) return;
+    const pivot = this.selectionCenter(items);
+    const radians = (deltaDeg * Math.PI) / 180;
+    this.mutate(() => {
+      for (const item of items) {
+        [item.x, item.z] = add(pivot, rotY(sub([item.x, item.z], pivot), radians));
+        item.rot = normRot(item.rot + radians);
+      }
+    });
   }
 
   nudgeSelected(dx: number, dz: number) {
-    const it = this.getItem(this.selection);
-    if (!it || it.locked) return;
-    this.updateItem(it.id, { x: it.x + dx, z: it.z + dz });
+    const items = this.selectedItems();
+    if (!items.length || items.some((item) => item.locked)) return;
+    this.mutate(() => {
+      for (const item of items) { item.x += dx; item.z += dz; }
+    });
   }
 
-  select(id: string | null) {
-    if (this.selection === id) return;
-    this.selection = id;
+  private selectionCenter(items: readonly ItemState[]): V2 {
+    return mul(items.reduce<V2>((sum, item) => add(sum, [item.x, item.z]), [0, 0]), 1 / items.length);
+  }
+
+  private groupMembers(id: string) {
+    const item = this.getItem(id);
+    if (!item) return [];
+    return item.groupId ? this.plan.items.filter((candidate) => candidate.groupId === item.groupId).map(({ id }) => id) : [id];
+  }
+
+  select(id: string | null, toggle = false) {
+    if (!id) { if (!toggle) this.replaceSelection([]); return; }
+    const group = this.groupMembers(id);
+    if (!group.length) return;
+    if (toggle && group.every((member) => this.selectedIds.includes(member))) {
+      this.replaceSelection(this.selectedIds.filter((selected) => !group.includes(selected)));
+    } else {
+      this.replaceSelection([...(toggle ? this.selectedIds : []), ...group.filter((member) => member !== id), id]);
+    }
+  }
+
+  private replaceSelection(ids: readonly string[]) {
+    const selected = [...new Set(ids)];
+    if (this.selectedIds.length === selected.length && this.selectedIds.every((id, i) => id === selected[i])) return;
+    this.selectedIds = selected;
     this.attachGizmo();
     this.updateSelectionBox();
     this.updateDimensions();
-    this.emit('selection', id);
+    this.emit('selection', this.selection);
     this.requestRender();
+  }
+
+  groupSelected() {
+    const items = this.selectedItems();
+    const previous = items[0]?.groupId;
+    if (items.length < 2 || (previous && items.every((item) => item.groupId === previous))) return;
+    const groupId = uid('group');
+    this.mutate(() => { for (const item of items) item.groupId = groupId; });
+  }
+
+  ungroupSelected() {
+    const items = this.selectedItems().filter((item) => item.groupId);
+    if (items.length) this.mutate(() => { for (const item of items) delete item.groupId; });
+  }
+
+  private arrangementUnits(items: readonly ItemState[]) {
+    const units = new Map<string, ItemState[]>();
+    for (const item of items) {
+      const key = item.groupId ? `group:${item.groupId}` : `item:${item.id}`;
+      const unit = units.get(key);
+      if (unit) unit.push(item);
+      else units.set(key, [item]);
+    }
+    return units;
+  }
+
+  get arrangementCount() { return this.arrangementUnits(this.selectedItems()).size; }
+
+  arrangeSelected(axis: EditAxis, operation: EditEdge | 'distribute') {
+    const items = this.selectedItems();
+    if (items.length < 2 || items.some((item) => item.locked)) return;
+    const units = this.arrangementUnits(items);
+    if (units.size < (operation === 'distribute' ? 3 : 2)) return;
+    const footprints = [...units].map(([id, members]) => {
+      const bounds = members.map((item) => this.projectedFootprint(item));
+      return {
+        id,
+        minX: Math.min(...bounds.map((bound) => bound.minX)), maxX: Math.max(...bounds.map((bound) => bound.maxX)),
+        minZ: Math.min(...bounds.map((bound) => bound.minZ)), maxZ: Math.max(...bounds.map((bound) => bound.maxZ)),
+      };
+    });
+    const offsets = operation === 'distribute' ? distributeOffsets(footprints, axis) : alignOffsets(footprints, axis, operation);
+    if (!offsets) {
+      this.emit('toast', { text: 'Zwischen den äußeren Objekten ist zu wenig Platz für gleiche Abstände.', kind: 'info' });
+      return;
+    }
+    if ([...offsets.values()].every((offset) => Math.abs(offset) < 1e-8)) return;
+    this.mutate(() => {
+      for (const [id, members] of units) for (const item of members) item[axis] += offsets.get(id) ?? 0;
+    });
   }
 
   private attachGizmo() {
     const it = this.getItem(this.selection);
     const obj = it ? this.items.get(it.id) : undefined;
-    if (!obj || !it || it.locked || this.rig.isFP || (this.tool !== 'move' && this.tool !== 'rotate')) {
+    if (this.selectedIds.length !== 1 || !obj || !it || it.locked || this.rig.isFP || (this.tool !== 'move' && this.tool !== 'rotate')) {
       this.gizmo.detach();
       return;
     }
@@ -683,17 +924,23 @@ export class Planner extends Emitter<PlannerEvents> {
   }
 
   private moveItem(it: ItemState, pos: V2, rotation: number) {
-    const obj = this.items.get(it.id);
-    if (!obj) return;
+    this.previewMove([{ item: it, pos, rotation }]);
+  }
+
+  private previewMove(moves: { item: ItemState; pos: V2; rotation: number }[]) {
     this.beginEdit();
-    it.x = pos[0];
-    it.z = pos[1];
-    it.rot = normRot(rotation);
+    for (const { item, pos, rotation } of moves) {
+      [item.x, item.z] = pos;
+      item.rot = normRot(rotation);
+    }
     const ctx = this.ctx;
     const screen = this.plan.items.find((i) => i.type === 'screen' && i.visible);
     const screenCenter = screen ? screenRect(screen, ctx).center : null;
-    this.syncItemPosition(it, obj, ctx, screenCenter);
-    if (it.id === screen?.id) {
+    for (const { item } of moves) {
+      const object = this.items.get(item.id);
+      if (object) this.syncItemPosition(item, object, ctx, screenCenter);
+    }
+    if (moves.some(({ item }) => item.id === screen?.id)) {
       for (const projector of this.plan.items) {
         const projectorObj = this.items.get(projector.id);
         if (projector.type === 'projector' && projector.params.autoAim && projectorObj) {
@@ -706,6 +953,7 @@ export class Planner extends Emitter<PlannerEvents> {
       this.overlays.setTransformPreview(true);
     }
     this.updateSelectionBox();
+    this.updateDimensions();
     this.viewport.invalidateShadows();
     this.requestRender();
   }
@@ -730,6 +978,15 @@ export class Planner extends Emitter<PlannerEvents> {
       e.minY = Math.min(e.minY, c.min[1]); e.maxY = Math.max(e.maxY, c.max[1]);
     }
     return e;
+  }
+
+  private projectedFootprint(item: ItemState): ItemFootprint {
+    const e = this.localExtent(item);
+    const corners: V2[] = [[e.minX, e.minZ], [e.maxX, e.minZ], [e.maxX, e.maxZ], [e.minX, e.maxZ]];
+    const rot = this.items.get(item.id)?.root.rotation.y ?? item.rot;
+    const positions = corners.map((corner) => add([item.x, item.z], rotY(corner, rot)));
+    const x = positions.map(([x]) => x), z = positions.map(([, z]) => z);
+    return { id: item.id, minX: Math.min(...x), maxX: Math.max(...x), minZ: Math.min(...z), maxZ: Math.max(...z) };
   }
 
   snapPosition(it: ItemState, pos: V2, rot: number, noSnap: boolean): { pos: V2; rot: number } {
@@ -919,7 +1176,7 @@ export class Planner extends Emitter<PlannerEvents> {
         : l.openingId === 'balconyDoor' ? s.openBalconyDoor : s.openEntryDoor;
       let target = open ? 1 : 0;
       if (open && l.checkCollision) {
-        boxes ??= allWorldBoxes(this.plan, this.ctx);
+        boxes ??= allWorldBoxes(this.plan, this.ctx, this.room);
         target = leafFreeFraction(l, boxes);
       }
       lv.target = target;
@@ -1031,52 +1288,77 @@ export class Planner extends Emitter<PlannerEvents> {
   // Auswahl-Box und Bemaßung
   // ---------------------------------------------------------------------------
   private updateSelectionBox() {
-    const it = this.getItem(this.selection);
-    if (!it || !it.visible) { this.selectionBox.visible = false; return; }
-    const e = this.localExtent(it);
-    const minY = Math.min(e.minY, 0), maxY = Math.max(e.maxY, 0.02);
-    this.selectionBox.visible = true;
-    this.selectionBox.scale.set(e.maxX - e.minX + 0.01, maxY - minY + 0.01, e.maxZ - e.minZ + 0.01);
-    const c = localToWorld(it, [(e.minX + e.maxX) / 2, (e.minZ + e.maxZ) / 2]);
-    this.selectionBox.position.set(c[0], effectiveY(it, this.ctx) + (minY + maxY) / 2, c[1]);
-    let rot = it.rot;
-    const obj = this.items.get(it.id);
-    if (obj) rot = obj.root.rotation.y;
-    this.selectionBox.rotation.y = rot;
+    const selected = this.selectedItems().filter((item) => item.visible);
+    this.selectionBox.visible = selected.length > 0;
+    while (this.selectionBox.children.length < selected.length) this.selectionBox.add(this.selectionOutline.clone());
+    while (this.selectionBox.children.length > selected.length) this.selectionBox.children.at(-1)!.removeFromParent();
+    for (const [index, item] of selected.entries()) {
+      const outline = this.selectionBox.children[index];
+      const e = this.localExtent(item);
+      const minY = Math.min(e.minY, 0), maxY = Math.max(e.maxY, 0.02);
+      const rot = this.items.get(item.id)?.root.rotation.y ?? item.rot;
+      const center = add([item.x, item.z], rotY([(e.minX + e.maxX) / 2, (e.minZ + e.maxZ) / 2], rot));
+      outline.scale.set(e.maxX - e.minX + 0.01, maxY - minY + 0.01, e.maxZ - e.minZ + 0.01);
+      outline.position.set(center[0], effectiveY(item, this.ctx) + (minY + maxY) / 2, center[1]);
+      outline.rotation.y = rot;
+    }
   }
 
-  private updateDimensions() {
+  selectionDistances(): SelectionGap[] {
     const it = this.getItem(this.selection);
-    if (!it || !this.settings.showDimensions || this.rig.isFP) { this.overlays.setDimensions([]); return; }
+    if (!it || !it.visible || this.selectedIds.length !== 1) return [];
     const ctx = this.ctx;
     const e = this.localExtent(it);
     const y0 = effectiveY(it, ctx);
     const yMin = y0 + e.minY, yMax = y0 + e.maxY;
-    const others = (this.report?.boxes ?? allWorldBoxes(this.plan, ctx)).filter((b) => b.itemId !== it.id && Math.min(b.yMax, yMax) - Math.max(b.yMin, yMin) > 0.01);
-    const sides: { from: V2; dir: V2 }[] = [
-      { from: [e.maxX, (e.minZ + e.maxZ) / 2], dir: [1, 0] },
-      { from: [e.minX, (e.minZ + e.maxZ) / 2], dir: [-1, 0] },
-      { from: [(e.minX + e.maxX) / 2, e.maxZ], dir: [0, 1] },
-      { from: [(e.minX + e.maxX) / 2, e.minZ], dir: [0, -1] },
+    const others = (this.report?.boxes ?? allWorldBoxes(this.plan, ctx, this.room)).filter((b) => b.itemId !== it.id && Math.min(b.yMax, yMax) - Math.max(b.yMin, yMin) > 0.01);
+    const sides: { side: GapSide; from: V2; dir: V2 }[] = [
+      { side: 'left', from: [e.minX, (e.minZ + e.maxZ) / 2], dir: [-1, 0] },
+      { side: 'right', from: [e.maxX, (e.minZ + e.maxZ) / 2], dir: [1, 0] },
+      { side: 'front', from: [(e.minX + e.maxX) / 2, e.maxZ], dir: [0, 1] },
+      { side: 'back', from: [(e.minX + e.maxX) / 2, e.minZ], dir: [0, -1] },
     ];
-    const lines: { a: V3; b: V3; label: string }[] = [];
-    const h = it.type === 'projector' ? yMin : Math.min(0.03, yMin + 0.01);
+    const gaps: SelectionGap[] = [];
+    const rotation = this.items.get(it.id)?.root.rotation.y ?? it.rot;
+    const height = it.type === 'projector' ? yMin : Math.min(0.03, yMin + 0.01);
     for (const s of sides) {
-      const o = localToWorld(it, s.from);
-      const d = rotY(s.dir, it.rot);
+      const o = add([it.x, it.z], rotY(s.from, rotation));
+      const d = rotY(s.dir, rotation);
       let best = Infinity;
       for (const seg of this.room.segments) {
         const t = raySegment(o, d, seg.a, seg.b);
         if (t !== null && t < best) best = t;
       }
-      for (const b of others) for (let i = 0; i < 4; i++) {
-        const t = raySegment(o, d, b.corners[i], b.corners[(i + 1) % 4]);
-        if (t !== null && t > 0.0005 && t < best) best = t;
+      for (const b of others) {
+        if (pointInPolygon(o, b.corners)) best = 0;
+        for (let i = 0; i < b.corners.length; i++) {
+          const t = raySegment(o, d, b.corners[i], b.corners[(i + 1) % b.corners.length]);
+          if (t !== null && t >= 0 && t < best) best = t;
+        }
       }
-      if (!Number.isFinite(best) || best > 4) continue;
-      const p = add(o, mul(d, best));
-      lines.push({ a: [o[0], h, o[1]], b: [p[0], h, p[1]], label: `${(best * 100).toFixed(1).replace('.', ',')} cm` });
+      if (Number.isFinite(best)) gaps.push({ side: s.side, from: o, direction: d, metres: best, height });
     }
+    return gaps;
+  }
+
+  setSelectionDistance(side: GapSide, metres: number) {
+    const it = this.getItem(this.selection);
+    if (!it || it.locked || !Number.isFinite(metres) || metres < 0) return;
+    const gap = this.selectionDistances().find((candidate) => candidate.side === side);
+    if (!gap || Math.abs(gap.metres - metres) < 1e-8) return;
+    const position = add([it.x, it.z], mul(gap.direction, gap.metres - metres));
+    this.updateItem(it.id, { x: position[0], z: position[1] });
+  }
+
+  private updateDimensions() {
+    const gaps = !this.rig.isFP && (this.settings.showDimensions || this.transformActive) ? this.selectionDistances() : [];
+    const lines = gaps.filter(({ metres }) => metres > 0.005 && metres <= 4).map(({ from, direction, metres, height }) => {
+      const p = add(from, mul(direction, metres));
+      return {
+        a: [from[0], height, from[1]] as V3, b: [p[0], height, p[1]] as V3,
+        label: `${(metres * 100).toFixed(1).replace('.', ',')} cm`,
+      };
+    });
     this.overlays.setDimensions(lines);
     this.requestRender();
   }
@@ -1122,26 +1404,80 @@ export class Planner extends Emitter<PlannerEvents> {
     return this.raycaster.ray.intersectPlane(plane, p) ? [p.x, p.z] : null;
   }
 
+  private updateMarquee(event: PointerEvent) {
+    const frame = this.marquee, start = this.pointerDown;
+    if (!frame || !start) return;
+    const rect = this.viewport.canvas.getBoundingClientRect();
+    const x = Math.max(rect.left, Math.min(rect.right, event.clientX));
+    const y = Math.max(rect.top, Math.min(rect.bottom, event.clientY));
+    frame.style.left = `${Math.min(start.x, x) - rect.left}px`;
+    frame.style.top = `${Math.min(start.y, y) - rect.top}px`;
+    frame.style.width = `${Math.abs(x - start.x)}px`;
+    frame.style.height = `${Math.abs(y - start.y)}px`;
+  }
+
+  private selectFrame(start: { x: number; y: number }, event: PointerEvent) {
+    const rect = this.viewport.canvas.getBoundingClientRect();
+    const left = Math.min(start.x, event.clientX), right = Math.max(start.x, event.clientX);
+    const top = Math.min(start.y, event.clientY), bottom = Math.max(start.y, event.clientY);
+    const selected = new Set(this.selectedIds);
+    const camera = this.rig.camera;
+    camera.updateMatrixWorld();
+    for (const item of this.plan.items.filter(({ visible }) => visible)) {
+      const e = this.localExtent(item);
+      const rot = this.items.get(item.id)?.root.rotation.y ?? item.rot;
+      const y0 = effectiveY(item, this.ctx);
+      const points: V2[] = [];
+      for (const x of [e.minX, e.maxX]) for (const z of [e.minZ, e.maxZ]) {
+        const [worldX, worldZ] = add([item.x, item.z], rotY([x, z], rot));
+        for (const y of [e.minY, e.maxY]) {
+          const p = new THREE.Vector3(worldX, y0 + y, worldZ).project(camera);
+          if (p.z >= -1 && p.z <= 1) points.push([rect.left + (p.x + 1) * rect.width / 2, rect.top + (1 - p.y) * rect.height / 2]);
+        }
+      }
+      if (!points.length) continue;
+      const x = points.map(([x]) => x), y = points.map(([, y]) => y);
+      if (Math.max(...x) >= left && Math.min(...x) <= right && Math.max(...y) >= top && Math.min(...y) <= bottom) {
+        for (const id of this.groupMembers(item.id)) selected.add(id);
+      }
+    }
+    this.replaceSelection([...selected]);
+  }
+
   private bindPointer() {
     const el = this.viewport.canvas;
     el.addEventListener('pointerdown', (e) => {
       if (!e.isPrimary || e.button !== 0 || this.gizmo.dragging || this.gizmo.axis) return;
       const hit = this.tool === 'measure' ? null : this.pickItem(e);
+      if (e.shiftKey && this.tool === 'select' && !this.rig.isFP) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (hit) this.select(hit.id, true);
+        else {
+          this.pointerDown = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, hit: null };
+          this.marquee = document.createElement('div');
+          this.marquee.className = 'selection-marquee';
+          this.marquee.setAttribute('aria-hidden', 'true');
+          this.container.append(this.marquee);
+          this.updateMarquee(e);
+        }
+        return;
+      }
       this.pointerDown = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, hit: hit?.id ?? null };
       if (this.tool === 'select' && hit && !this.rig.isFP) {
+        if (!this.selectedIds.includes(hit.id)) this.select(hit.id);
         const it = this.getItem(hit.id);
-        if (it && !it.locked) {
+        if (it && !this.selectedItems().some((item) => item.locked)) {
           const fp = this.floorPoint(e, 0);
           if (fp) {
             this.drag = { id: it.id, offset: [it.x - fp[0], it.z - fp[1]], moved: false };
             if (this.rig.orbit) this.rig.orbit.enabled = false;
           }
         }
-        if (this.selection !== hit.id) this.select(hit.id);
       }
-    });
+    }, { capture: true });
     window.addEventListener('pointermove', (e) => {
-      if (!e.isPrimary || (e.target !== el && !this.drag)) return;
+      if (!e.isPrimary || (e.target !== el && !this.drag && !this.marquee)) return;
       this.pointerMove = e;
       this.scheduleFrame();
     });
@@ -1149,6 +1485,11 @@ export class Planner extends Emitter<PlannerEvents> {
       const pd = this.pointerDown;
       if (!pd || pd.pointerId !== e.pointerId) return;
       this.flushPointerMove();
+      if (this.marquee) {
+        if (e.type !== 'pointercancel' && Math.hypot(e.clientX - pd.x, e.clientY - pd.y) >= 4) this.selectFrame(pd, e);
+        this.finishInteraction();
+        return;
+      }
       this.pointerDown = null;
       if (this.drag) {
         const moved = this.drag.moved;
@@ -1176,7 +1517,7 @@ export class Planner extends Emitter<PlannerEvents> {
         this.select(hit?.id ?? null);
         return;
       }
-      if (!pd.hit) this.select(null);
+      this.select(pd.hit);
     };
     window.addEventListener('pointerup', release);
     window.addEventListener('pointercancel', release);
@@ -1192,6 +1533,10 @@ export class Planner extends Emitter<PlannerEvents> {
     const event = this.pointerMove;
     this.pointerMove = null;
     if (!event) return;
+    if (this.marquee && this.pointerDown?.pointerId === event.pointerId) {
+      this.updateMarquee(event);
+      return;
+    }
     const overCanvas = event.target === this.viewport.canvas;
     const fp = this.floorPoint(event);
     this.emit('cursor', fp);
@@ -1203,11 +1548,18 @@ export class Planner extends Emitter<PlannerEvents> {
     const down = this.pointerDown;
     if (!drag || !down || !fp || event.pointerId !== down.pointerId) return;
     const it = this.getItem(drag.id);
-    if (!it) return;
+    const selected = this.selectedItems();
+    if (!it || !this.selectedIds.includes(drag.id) || selected.some((item) => item.locked)) return;
     if (!drag.moved && Math.hypot(event.clientX - down.x, event.clientY - down.y) < 3) return;
     drag.moved = true;
     const snap = this.snapPosition(it, [fp[0] + drag.offset[0], fp[1] + drag.offset[1]], it.rot, event.altKey);
-    if (it.x !== snap.pos[0] || it.z !== snap.pos[1] || it.rot !== snap.rot) this.moveItem(it, snap.pos, snap.rot);
+    if (it.x !== snap.pos[0] || it.z !== snap.pos[1] || it.rot !== snap.rot) {
+      const anchor: V2 = [it.x, it.z];
+      const turn = snap.rot - it.rot;
+      this.previewMove(selected.map((item) => ({
+        item, pos: add(snap.pos, rotY(sub([item.x, item.z], anchor), turn)), rotation: item.rot + turn,
+      })));
+    }
     this.viewport.canvas.style.cursor = 'grabbing';
   }
 
@@ -1215,6 +1567,8 @@ export class Planner extends Emitter<PlannerEvents> {
     this.flushPointerMove();
     this.pointerDown = null;
     this.drag = null;
+    this.marquee?.remove();
+    this.marquee = null;
     if (this.gizmo.dragging) this.gizmo.pointerUp(null);
     if (this.rig.orbit) this.rig.orbit.enabled = true;
     this.viewport.canvas.style.cursor = this.tool === 'measure' ? 'crosshair' : '';
@@ -1253,14 +1607,21 @@ export class Planner extends Emitter<PlannerEvents> {
 
   private bindKeys() {
     window.addEventListener('keydown', (e) => {
-      if (isTyping(e)) return;
+      if (this.restoringBackup || isTyping(e)) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); return; }
       if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); this.redo(); return; }
       if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); this.duplicate(); return; }
+      if (mod && e.key.toLowerCase() === 'c' && this.copySelection()) { e.preventDefault(); return; }
+      if (mod && e.key.toLowerCase() === 'v' && this.pasteObjects()) { e.preventDefault(); return; }
       if (mod) return;
       if (e.key === 'Delete' || e.key === 'Backspace') { if (this.selection) { e.preventDefault(); this.remove(); } return; }
-      if (e.key === 'Escape') { if (this.measurePending) { this.measurePending = null; this.drawMeasure(null); } else this.select(null); return; }
+      if (e.key === 'Escape') {
+        if (this.marquee) this.finishInteraction();
+        else if (this.measurePending) { this.measurePending = null; this.drawMeasure(null); }
+        else this.select(null);
+        return;
+      }
       if (this.rig.mode === 'walk' && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) return;
       const k = e.key.toLowerCase();
       if (k === 'r' && this.selection) { this.rotateSelected(e.shiftKey ? 90 : 15); return; }
@@ -1299,15 +1660,21 @@ export class Planner extends Emitter<PlannerEvents> {
     this.emit('toast', { text: r.message, kind: 'ok' });
   }
 
-  saveVariant(name: string) {
-    const v: SavedVariant = { id: uid('var'), name, savedAt: new Date().toISOString(), plan: JSON.parse(JSON.stringify({ ...this.plan, name })) };
+  saveVariant(name: string, proposal?: PlanState) {
+    const v: SavedVariant = {
+      id: uid('var'), name, savedAt: new Date().toISOString(),
+      plan: JSON.parse(JSON.stringify({ ...(proposal ?? this.plan), name })),
+    };
     this.variants = [...this.variants, v];
-    this.plan.name = name;
-    this.plan.origin = v.id;
+    if (!proposal) {
+      this.plan.name = name;
+      this.plan.origin = v.id;
+    }
     this.persist();
     this.emit('variants', this.variants);
-    this.emit('plan', this.plan);
+    if (!proposal) this.emit('plan', this.plan);
     this.emit('toast', { text: `„${name}“ gespeichert`, kind: 'ok' });
+    return v.id;
   }
 
   overwriteVariant(id: string) {
@@ -1331,12 +1698,79 @@ export class Planner extends Emitter<PlannerEvents> {
     if (name) this.emit('toast', { text: `„${name}“ gelöscht`, kind: 'ok' });
   }
 
-  exportJSON() {
-    const data: ExportFile = {
+  projectExport(): ExportFile {
+    return {
       format: EXPORT_FORMAT, version: 1, exportedAt: new Date().toISOString(), projectName: this.activeProject.name,
       room: this.roomConfig, plan: this.plan, variants: this.variants, settings: this.settings,
     };
-    download(`raumplaner-${slug(this.activeProject.name)}.json`, JSON.stringify(data, null, 2));
+  }
+
+  exportJSON() {
+    download(`raumplaner-${slug(this.activeProject.name)}.json`, JSON.stringify(this.projectExport(), null, 2));
+  }
+
+  async exportGlb() {
+    const name = this.activeProject.name;
+    const scene = new THREE.Scene();
+    scene.name = name;
+    if (this.roomView) {
+      // Vollständige Innenhülle, ohne Hilfsobjekte, Gelände oder Nachbarbebauung.
+      const { floor, ceiling, walls, balcony, fixtures } = this.roomView;
+      for (const object of [floor, ceiling, fixtures, ...(balcony ? [balcony] : []), ...walls.map((wall) => wall.group)]) {
+        const copy = object.clone(true);
+        copy.visible = true;
+        scene.add(copy);
+      }
+    }
+    scene.add(this.itemsRoot.clone(true));
+    const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
+    const data = await new GLTFExporter().parseAsync(scene, { binary: true, onlyVisible: true, maxTextureSize: 2048 });
+    if (!(data instanceof ArrayBuffer)) throw new Error('Das 3D-Modell konnte nicht als GLB erzeugt werden.');
+    download(`raumplaner-${slug(name)}.glb`, new Blob([data], { type: 'model/gltf-binary' }));
+  }
+
+  exportBackup() {
+    this.finishInteraction();
+    const date = new Date().toISOString().slice(0, 10);
+    const snapshot = this.workspaceSnapshot();
+    download(`raumplaner-sicherung-${date}.json`, serializeProjectBackup(snapshot));
+    clearTimeout(this.persistTimer);
+    this.persistTimer = 0;
+    this.pendingEdit = false;
+    void this.workspaceStore.save(snapshot, 'backup');
+  }
+
+  exportApartment(id: string) {
+    this.finishInteraction();
+    const snapshot = apartmentWorkspace(this.workspaceSnapshot(), id);
+    if (!snapshot) return 'Füge der Wohnung zum Exportieren einen Raum hinzu.';
+    download(`raumplaner-wohnung-${slug(snapshot.apartments![0].name)}.json`, serializeProjectBackup(snapshot));
+  }
+
+  async importBackup(text: string): Promise<string | void> {
+    if (this.restoringBackup) return 'Eine Sicherung wird bereits eingelesen.';
+    let backup: ReturnType<typeof parseProjectBackup>;
+    try {
+      backup = parseProjectBackup(text);
+    } catch (error) {
+      return error instanceof Error ? error.message : 'Die Sicherung konnte nicht gelesen werden.';
+    }
+
+    this.finishInteraction();
+    this.flushProject();
+    this.restoringBackup = true;
+    try {
+      const { workspace, restoredCount } = restoreProjectBackup(this.workspaceSnapshot(), backup);
+      const next = workspace.projects.find((project) => project.id === workspace.activeId)!;
+      if (!await this.workspaceStore.save(workspace, 'change', false)) {
+        return 'Die Sicherung konnte nicht im Browserspeicher abgelegt werden.';
+      }
+      this.activateProject(next, workspace);
+      this.emit('project', next.id);
+      this.emit('toast', { text: restoredCount === 1 ? '1 Projekt wiederhergestellt' : `${restoredCount} Projekte wiederhergestellt`, kind: 'ok' });
+    } finally {
+      this.restoringBackup = false;
+    }
   }
 
   importJSON(text: string) {
@@ -1352,14 +1786,16 @@ export class Planner extends Emitter<PlannerEvents> {
           const issues = validateProjectSetup(setup);
           if (issues.length) throw new Error(issues[0]);
         }
+        const [constructionIssue] = resolveRoom(room).constructionErrors;
+        if (constructionIssue) throw new Error(constructionIssue);
         const defaults = newProjectSettings();
         const settings = { ...defaults, ...f.settings, lightGroups: { ...defaults.lightGroups, ...f.settings?.lightGroups } };
         this.addProject({
-          id: uid('project'), name: name.slice(0, 80), room, plan: normalizePlan(f.plan), settings,
-          variants: (f.variants ?? []).map((v) => ({ ...v, plan: normalizePlan(v.plan) })),
+          id: uid('project'), name: name.slice(0, 80), room, plan: normalizePlan(f.plan, true), settings,
+          variants: (f.variants ?? []).map((v) => ({ ...v, plan: normalizePlan(v.plan, true) })),
         });
       } else if (Array.isArray(data?.items)) {
-        this.loadPlan(data as PlanState);
+        this.loadPlan(normalizePlan(data as PlanState, true));
       } else throw new Error('Unbekanntes Format');
       this.select(null);
       this.emit('toast', { text: 'Import erfolgreich', kind: 'ok' });
@@ -1535,7 +1971,7 @@ const overlaySettings = ['showCollisions', 'showSwingZones', 'showHeatmap', 'sho
 function placeLeaf(lv: LeafView) {
   const amount = lv.amount;
   const eased = amount < 0.5 ? 2 * amount * amount : 1 - Math.pow(-2 * amount + 2, 2) / 2;
-  lv.pivot.rotation.y = lv.closedRot + lv.leaf.sign * lv.leaf.openAngle * eased;
+  positionLeaf(lv, eased);
 }
 
 function normRot(r: number) {
