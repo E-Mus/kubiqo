@@ -37,6 +37,7 @@ export const desk: FurnitureDef = {
   description: 'Elektrisch höhenverstellbar, Eichenplatte 160 × 91 cm, zwei 27″-Monitore, PC, Tastatur und Maus bewegen sich mit.',
   defaultName: 'Schreibtisch (Eiche)',
   wallGap: 0.0,
+  placement: { zone: 'wall', backToWall: true, prefer: ['nearWindow', 'sideToWindow'], frontClearance: 0.9, priority: 68, companions: [{ type: 'officeChair', anchor: 'front', gap: 0.34, optional: true }] },
   params: [
     { key: 'height', label: 'Tischhöhe', type: 'number', unit: 'cm', min: 0.62, max: 1.27, step: 0.005, default: 0.74, group: 'Höhe', slider: true },
     { key: 'width', label: 'Breite', type: 'number', unit: 'cm', min: 1.0, max: 2.2, step: 0.01, default: 1.6, group: 'Maße' },

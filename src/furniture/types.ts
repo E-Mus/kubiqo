@@ -77,13 +77,30 @@ export interface LightSpec {
 
 export interface BuildContext {
   ceiling: number;
+  ceilingAt?: (point: V2) => number;
   userHeight: number;
+}
+
+export interface FurnitureStorage {
+  liters: number;
+  kind: 'hang' | 'shelf' | 'drawer' | 'closed';
+}
+
+export interface PlacementRule {
+  zone: 'wall' | 'corner' | 'free' | 'companion';
+  backToWall?: boolean;
+  wallGap?: number;
+  avoid?: ('window' | 'door' | 'doorSwing' | 'radiator')[];
+  prefer?: ('nearWindow' | 'farFromDoor' | 'facingDoor' | 'sideToWindow')[];
+  companions?: { type: FurnitureType; anchor: 'headLeft' | 'headRight' | 'front' | 'frontCenter' | 'side'; gap: number; optional?: boolean }[];
+  frontClearance?: number;
+  priority?: number;
 }
 
 export interface FurnitureDef {
   type: FurnitureType;
   label: string;
-  category: 'Bestand' | 'Wohnen' | 'Stauraum' | 'Heimkino' | 'Deko' | 'Baustelle' | 'Schlafen' | 'Arbeiten' | 'Essen' | 'Küche';
+  category: 'Bestand' | 'Wohnen' | 'Stauraum' | 'Heimkino' | 'Deko' | 'Baustelle' | 'Schlafen' | 'Arbeiten' | 'Essen' | 'Küche' | 'Bad' | 'Kinderzimmer';
   description: string;
   defaultName: string;
   params: ParamDef[];
@@ -99,14 +116,23 @@ export interface FurnitureDef {
   walkable?: boolean;
   /** Standard-Abstand zur Wand beim Einrasten (m) */
   wallGap?: number;
+  /** Bevorzugte Ausrichtung bei automatischer Platzierung, Vorderseite ist lokal +z. */
+  placement?: PlacementRule;
   /** Möbel, die laut Aufgabe schon vorhanden sind */
   owned?: boolean;
   /** Zusätzliche Änderungen, wenn ein Parameter umgestellt wird (z. B. Automatik aus → aktuelle Anzahl übernehmen) */
   onParamChange?(key: string, value: Params[string], p: Params): Params;
   /** Abgeleitete Werte für das Eigenschaften-Panel, z. B. „5 Fächer à 36 cm“ */
   summary?(p: Params): string[];
+  /** Geschätztes nutzbares Innenvolumen trotz vereinfachter Möbeldarstellung. */
+  storage?(p: Params): FurnitureStorage;
   /** Schnellwahl-Varianten (Parameter-Sätze) für das Eigenschaften-Panel */
   variants?: { group: string; label: string; description?: string; params: Params; when?: (p: Params) => boolean }[];
+}
+
+export function storageLiters(width: number, depth: number, height: number) {
+  const liters = Math.max(0, width) * Math.max(0, depth) * Math.max(0, height) * 1000;
+  return Number.isFinite(liters) ? liters : 0;
 }
 
 export function defaults(def: FurnitureDef): Params {

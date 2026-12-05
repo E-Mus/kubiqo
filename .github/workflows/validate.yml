@@ -1,0 +1,27 @@
+name: Pull Request Checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check:legal
+      - run: npm run build
+      - run: npm run validate:projects
+      - run: npm run validate:placement
+      - run: npm run validate:generator
+      - run: npm run validate:report
+      - run: npm run validate:editing
+      - run: npm run validate:furniture
+      - run: npm run validate -- --baseline scripts/layout-error-baseline.json

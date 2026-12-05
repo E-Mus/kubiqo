@@ -1,5 +1,6 @@
 import { projectPolygon, type ProjectOpening, type ProjectSetup } from '../core/projects';
 import type { V2 } from '../core/types';
+import { bbox } from '../core/math2d';
 
 const WIDTH = 420;
 const HEIGHT = 318;
@@ -21,6 +22,7 @@ function planColors(el: Element): PlanColors {
 
 export class ProjectPlanPreview {
   readonly canvas = document.createElement('canvas');
+  private transform?: { scale: number; x: number; z: number };
 
   constructor() {
     this.canvas.width = WIDTH * SCALE;
@@ -28,20 +30,38 @@ export class ProjectPlanPreview {
     this.canvas.setAttribute('aria-hidden', 'true');
   }
 
-  draw(setup: ProjectSetup, selectedWall?: number) {
+  pointerGeometry() {
+    if (!this.transform) return;
+    const { scale, x, z } = this.transform;
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      tolerance: 13 / scale,
+      toWorld: (event: PointerEvent): V2 => [
+        ((event.clientX - rect.left) * WIDTH / rect.width - x) / scale,
+        ((event.clientY - rect.top) * HEIGHT / rect.height - z) / scale,
+      ],
+    };
+  }
+
+  draw(setup: ProjectSetup, selectedWall?: number, showVertices = false) {
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
     ctx.clearRect(0, 0, WIDTH, HEIGHT);
-    const width = setup.width;
-    const length = setup.length;
+    this.transform = undefined;
+    const points = projectPolygon(setup);
+    const bounds = bbox(points);
+    const width = bounds.maxX - bounds.minX;
+    const length = bounds.maxZ - bounds.minZ;
     if (!Number.isFinite(width) || !Number.isFinite(length) || width <= 0 || length <= 0) return;
 
     const scale = Math.min((WIDTH - 116) / width, (HEIGHT - 94) / length);
     const marginX = (WIDTH - width * scale) / 2;
     const marginY = (HEIGHT - length * scale) / 2;
-    const room = projectPolygon(setup).map(([x, y]): V2 => [marginX + x * scale, marginY + y * scale]);
+    const x0 = marginX - bounds.minX * scale, z0 = marginY - bounds.minZ * scale;
+    const room = points.map(([x, z]): V2 => [x0 + x * scale, z0 + z * scale]);
     if (room.some((point) => point.some((value) => !Number.isFinite(value)))) return;
+    this.transform = { scale, x: x0, z: z0 };
     const c = planColors(this.canvas.isConnected ? this.canvas : document.documentElement);
 
     ctx.lineJoin = 'round';
@@ -77,6 +97,17 @@ export class ProjectPlanPreview {
     setup.openings.forEach((op) => {
       if (room[op.wall]) drawOpening(ctx, op, room[op.wall], room[(op.wall + 1) % room.length], scale, c);
     });
+    if (showVertices) {
+      for (const [index, point] of room.entries()) {
+        ctx.beginPath();
+        ctx.arc(...point, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = c.accent;
+        ctx.fill();
+        ctx.fillStyle = c.label;
+        ctx.font = '12px system-ui, sans-serif';
+        ctx.fillText(String(index + 1), point[0] + 8, point[1] - 6);
+      }
+    }
 
     const right = WIDTH - marginX;
     const bottom = HEIGHT - marginY;
@@ -121,17 +152,33 @@ function drawOpening(ctx: CanvasRenderingContext2D, op: ProjectOpening, start: V
   const b: V2 = [a[0] + width * direction[0], a[1] + width * direction[1]];
   if (op.kind === 'window') {
     line(ctx, a, b, c.window, 5);
+    if (op.style === 'tiltTurn') {
+      const inset: V2 = [(a[0] + b[0]) / 2 + normal[0] * 8, (a[1] + b[1]) / 2 + normal[1] * 8];
+      line(ctx, a, inset, c.accent);
+      line(ctx, inset, b, c.accent);
+    }
     return;
   }
   line(ctx, a, b, c.floor, 5);
+  if (op.style === 'passage') return;
+  if (op.style === 'sliding') {
+    const side = op.hinge === 'end' ? 1 : -1;
+    const slid: V2 = [b[0] + direction[0] * width * side, b[1] + direction[1] * width * side];
+    line(ctx, a, b, c.accent, 3);
+    const tip = side < 0 ? slid : b;
+    const tail = side < 0 ? a : slid;
+    line(ctx, tail, tip, c.swing, 2);
+    return;
+  }
   const hinge = op.hinge === 'end' ? b : a;
-  const clearance: V2 = [hinge[0] + normal[0] * width, hinge[1] + normal[1] * width];
+  const side = op.style === 'outward' ? -1 : 1;
+  const clearance: V2 = [hinge[0] + normal[0] * width * side, hinge[1] + normal[1] * width * side];
   const endHinge = op.hinge === 'end';
   const tangent = Math.atan2(direction[1], direction[0]) + (endHinge ? Math.PI : 0);
-  const inner = tangent + (endHinge ? -1 : 1) * Math.PI / 2;
+  const inner = tangent + (endHinge ? -1 : 1) * side * Math.PI / 2;
   line(ctx, hinge, clearance, c.accent, 2);
   ctx.beginPath();
-  ctx.arc(...hinge, width, tangent, inner, endHinge);
+  ctx.arc(...hinge, width, tangent, inner, endHinge !== (side < 0));
   ctx.strokeStyle = c.swing;
   ctx.lineWidth = 1;
   ctx.stroke();

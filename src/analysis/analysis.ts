@@ -4,8 +4,8 @@
  * Projektion (Beamer, Hindernisse, Kopfschatten) und Sichtachsen.
  */
 import type { ItemState, PlanState, Severity, V2, V3, Warning } from '../core/types';
-import { add, cross, deg, dist, dot, len, mul, norm, pointInPolygon, raySegment, rotFacing, rotY, sub } from '../core/math2d';
-import type { Opening, ResolvedRoom } from '../config/room';
+import { add, cross, deg, dist, dot, len, mul, norm, pointInPolygon, raySegment, rotFacing, rotY, signedDistToPolygon, sub } from '../core/math2d';
+import { hasEditableContour, type Opening, type ResolvedRoom } from '../config/room';
 import { ERGO, PASSAGE } from '../config/defaults';
 import {
   allWorldBoxes, boxesOverlap, detectCollisions, effectiveY, itemWorldBoxes, localDirToWorld, localToWorld, localToWorld3,
@@ -17,7 +17,8 @@ import { num, str } from '../furniture/types';
 import { deskMetrics } from '../furniture/defs/desk';
 import { loftBedMetrics } from '../furniture/defs/loftBed';
 import { allowedShiftH, projectorGeometry, screenGeometry } from '../furniture/defs/misc';
-import { buildClearance, evaluateTarget, freeArea, type ClearanceGrid, type TargetResult } from './clearance';
+import { blocksClearance, buildClearance, evaluateTarget, freeArea, type ClearanceGrid, type TargetResult } from './clearance';
+import { ceilingAt, minCeiling } from '../room/construction';
 
 export interface ViewerResult {
   itemId: string;
@@ -131,7 +132,10 @@ const v3 = {
 };
 
 export function buildCtx(room: ResolvedRoom, userHeight: number): BuildContext {
-  return { ceiling: room.height, userHeight };
+  return {
+    ceiling: room.height, userHeight,
+    ceilingAt: room.roofPlanes.length ? (point) => ceilingAt(room, point) : undefined,
+  };
 }
 
 /** Ausrichtung des Beamers auf die Projektionsfläche (Gierwinkel) */
@@ -166,7 +170,8 @@ export function analyzePlan(plan: PlanState, room: ResolvedRoom, opts: AnalysisO
   const warnings: Warning[] = [];
   const checks: Check[] = [];
   const items = plan.items.filter((i) => i.visible);
-  const custom = room.config.layout === 'custom';
+  // Die historischen WG-Vergleiche behalten ihre angepassten Kriterien.
+  const generalCriteria = hasEditableContour(room.config);
 
   // Beamer mit Auto-Ausrichtung vorab drehen, damit Kollisionen/Strahlen stimmen
   const screenItem = items.find((i) => i.type === 'screen');
@@ -178,7 +183,7 @@ export function analyzePlan(plan: PlanState, room: ResolvedRoom, opts: AnalysisO
     return it;
   }) };
   const effItems = planEff.items.filter((i) => i.visible);
-  const boxes = allWorldBoxes(planEff, ctx);
+  const boxes = allWorldBoxes(planEff, ctx, room);
   const collisions = detectCollisions(planEff, room, ctx, boxes);
 
   // --- Fenster / Türen: welche Flügel lassen sich öffnen? ---
@@ -207,20 +212,20 @@ export function analyzePlan(plan: PlanState, room: ResolvedRoom, opts: AnalysisO
 
   // --- Laufwege ---
   const entries = room.openings.filter((o) => o.id === 'entryDoor');
-  const entry = custom ? entries.find((o) => !openingBlocked(o)) ?? entries[0] : entries[0];
+  const entry = generalCriteria ? entries.find((o) => !openingBlocked(o)) ?? entries[0] : entries[0];
   const seg = entry ? room.segments[entry.segment] : room.segments[0];
   const doorStart: V2 = entry ? add(entry.center, mul(seg.normal, 0.45)) : [room.bounds.minX + 0.5, room.bounds.maxZ - 0.5];
-  const grid = buildClearance(room, boxes, doorStart);
+  const grid = buildClearance(room, boxes, doorStart, opts.userHeight);
   const targets: TargetResult[] = [];
   const openingTargets = new Map<Opening, TargetResult>();
   for (const op of room.openings) {
     // Wenn die unteren Fensterflügel ohnehin blockiert sind, muss man nicht vor das Fenster treten können
-    if (custom ? op === entry || openingBlocked(op) : op.id === 'entryDoor' || (op.id === 'window' && winMainBlocked)) continue;
+    if (generalCriteria ? op === entry || openingBlocked(op) : op.id === 'entryDoor' || (op.id === 'window' && winMainBlocked)) continue;
     const s = room.segments[op.segment];
     const lw = Math.max(...op.leaves.filter((l) => l.layer === 'inner' && l.part === 'main').map((l) => l.width), 0.3);
-    const approach = custom ? op.id === 'entryDoor' ? 0.45 : Math.min(lw + 0.22, 0.75) : lw + 0.22;
+    const approach = generalCriteria ? op.id === 'entryDoor' ? 0.45 : Math.min(lw + 0.22, 0.75) : lw + 0.22;
     let pt = add(op.center, mul(s.normal, approach));
-    let label = custom ? op.label : op.id === 'window' ? 'Fenster' : 'Balkontür';
+    let label = generalCriteria ? op.label : op.id === 'window' ? 'Fenster' : 'Balkontür';
     if (op.id === 'window') {
       // Steht ein niedriges Möbel (unter der Brüstung) davor, wird über den Tisch hinweg geöffnet
       const lowAt = (q: V2) => boxes.find((bx) => bx.yMin < 1 && bx.yMax <= op.sill + 0.05 && bx.type !== 'officeChair' && pointInBoxPlan(q, bx));
@@ -241,17 +246,25 @@ export function analyzePlan(plan: PlanState, room: ResolvedRoom, opts: AnalysisO
       targets.push(t);
     }
   }
+  const obstacles = boxes.filter(blocksClearance);
   for (const t of targets) {
     const w = cm(t.width);
     const need = t.need ?? PASSAGE.tight;
-    const ids = t.itemId ? [t.itemId] : undefined;
-    if (!t.reachable) warnings.push({ severity: 'error', category: 'Laufwege', message: `${t.label}: nicht erreichbar`, itemIds: ids });
-    else if (t.width < need * 0.75) warnings.push({ severity: 'error', category: 'Laufwege', message: `${t.label}: Engstelle nur ${w} breit (benötigt ≥ ${cm(need)})`, itemIds: ids });
-    else if (t.width < need) warnings.push({ severity: 'warn', category: 'Laufwege', message: `${t.label}: sehr eng (${w}, benötigt ≥ ${cm(need)})`, itemIds: ids });
-    else if (t.width < PASSAGE.comfortable && need >= PASSAGE.tight) warnings.push({ severity: 'info', category: 'Laufwege', message: `${t.label}: Durchgang ${w} (knapp, < 80 cm)`, itemIds: ids });
+    if (t.reachable && t.width >= need && (t.width >= PASSAGE.comfortable || need < PASSAGE.tight)) continue;
+    const ids = new Set(t.itemId ? [t.itemId] : []);
+    const point = t.bottleneck ?? t.pos;
+    const radius = t.width / 2 + 0.075;
+    for (const obstacle of obstacles) {
+      if (signedDistToPolygon(point, obstacle.corners) >= -radius) ids.add(obstacle.itemId);
+    }
+    const itemIds = ids.size ? [...ids] : undefined;
+    if (!t.reachable) warnings.push({ severity: 'error', category: 'Laufwege', message: `${t.label}: nicht erreichbar`, itemIds });
+    else if (t.width < need * 0.75) warnings.push({ severity: 'error', category: 'Laufwege', message: `${t.label}: Engstelle nur ${w} breit (benötigt ≥ ${cm(need)})`, itemIds });
+    else if (t.width < need) warnings.push({ severity: 'warn', category: 'Laufwege', message: `${t.label}: sehr eng (${w}, benötigt ≥ ${cm(need)})`, itemIds });
+    else warnings.push({ severity: 'info', category: 'Laufwege', message: `${t.label}: Durchgang ${w} (knapp, < 80 cm)`, itemIds });
   }
 
-  if (custom) {
+  if (generalCriteria) {
     for (const [index, opening] of room.openings.entries()) {
       const blocked = openingBlocked(opening);
       const route = openingTargets.get(opening);
@@ -282,10 +295,10 @@ export function analyzePlan(plan: PlanState, room: ResolvedRoom, opts: AnalysisO
   const free = aBal + aTr + aWin;
   const target = room.area / 20;
   const parts = [aBal > 0 && `Balkontür ${aBal.toFixed(1).replace('.', ',')}`, aTr > 0 && `Oberlichter ${aTr.toFixed(2).replace('.', ',')}`, aWin > 0 && `Fenster ${aWin.toFixed(1).replace('.', ',')}`].filter(Boolean).join(' · ');
-  if (!custom || room.openings.some((o) => o.id === 'window')) {
-    checks.push({ id: 'vent', label: 'Lüften (frei öffenbar)', value: `${free.toFixed(1).replace('.', ',')} m²${!custom && parts ? ` (${parts})` : ''} · Richtwert ≥ ${target.toFixed(1).replace('.', ',')} m²`, severity: free >= target * 2 ? 'ok' : free >= target ? 'info' : 'warn', sort: free });
+  if (!generalCriteria || room.openings.some((o) => o.id === 'window')) {
+    checks.push({ id: 'vent', label: 'Lüften (frei öffenbar)', value: `${free.toFixed(1).replace('.', ',')} m²${!generalCriteria && parts ? ` (${parts})` : ''} · Richtwert ≥ ${target.toFixed(1).replace('.', ',')} m²`, severity: free >= target * 2 ? 'ok' : free >= target ? 'info' : 'warn', sort: free });
   }
-  if (!custom && winMainBlocked) {
+  if (!generalCriteria && winMainBlocked) {
     const tr = room.openings.find((o) => o.id === 'window');
     let reach = '';
     if (tr && tr.transom > 0) {
@@ -303,21 +316,36 @@ export function analyzePlan(plan: PlanState, room: ResolvedRoom, opts: AnalysisO
       message: `Untere Fensterflügel blockiert. Gelüftet wird über ${aBal > 0 ? 'die Balkontür' : ''}${aBal > 0 && aTr > 0 ? ' und ' : ''}${aTr > 0 ? 'die Oberlichter' : ''} (${free.toFixed(1).replace('.', ',')} m² frei öffenbar, Richtwert ≥ ${target.toFixed(1).replace('.', ',')} m²). ${reach} Beim Kastenfenster müssen innere und äußere Oberlichter geöffnet werden.`,
     });
   }
-  if (!custom && balTransomBlocked) warnings.push({ severity: 'info', category: 'Fenster & Türen', message: 'Oberlicht der Balkontür ist blockiert.' });
-  const nColl = collisions.filter((c) => c.kind === 'item' || c.kind === 'wall' || c.kind === 'ceiling').length;
+  if (!generalCriteria && balTransomBlocked) warnings.push({ severity: 'info', category: 'Fenster & Türen', message: 'Oberlicht der Balkontür ist blockiert.' });
+  const nColl = collisions.filter((c) => c.kind === 'item' || c.kind === 'wall' || c.kind === 'ceiling' || c.kind === 'fixture').length;
   checks.push({ id: 'collisions', label: 'Kollisionen', value: nColl === 0 ? 'keine' : `${nColl}`, severity: nColl ? 'error' : 'ok', sort: nColl });
   const primary = targets.filter((t) => (t.need ?? PASSAGE.tight) >= PASSAGE.tight);
   const minT = primary.length ? primary.reduce((a, b) => (a.width < b.width ? a : b)) : undefined;
   const minPrimary = minT?.width ?? 0;
-  checks.push({ id: 'passage', label: 'Engste Wegstelle', value: minT ? `${cm(minPrimary)} (${minT.label})` : custom ? 'Keine Wegziele' : '–', severity: custom && !minT ? 'info' : minPrimary >= PASSAGE.comfortable ? 'ok' : minPrimary >= PASSAGE.tight ? 'info' : minPrimary >= PASSAGE.minimal ? 'warn' : 'error', sort: minPrimary });
+  checks.push({ id: 'passage', label: 'Engste Wegstelle', value: minT ? `${cm(minPrimary)} (${minT.label})` : generalCriteria ? 'Keine Wegziele' : '–', severity: generalCriteria && !minT ? 'info' : minPrimary >= PASSAGE.comfortable ? 'ok' : minPrimary >= PASSAGE.tight ? 'info' : minPrimary >= PASSAGE.minimal ? 'warn' : 'error', sort: minPrimary });
   const fa = freeArea(grid);
   checks.push({ id: 'free', label: 'Freie Bodenfläche', value: `${fa.toFixed(1).replace('.', ',')} m² von ${room.area.toFixed(1).replace('.', ',')} m²`, severity: 'info', sort: fa });
+  for (const item of room.roofPlanes.length ? effItems.filter(({ type }) => type === 'loftBed') : []) {
+    const halfLength = num(item.params, 'length') / 2, halfWidth = num(item.params, 'width') / 2;
+    const footprint: V2[] = [[-halfLength, -halfWidth], [halfLength, -halfWidth], [halfLength, halfWidth], [-halfLength, halfWidth]];
+    const headroom = minCeiling(room, footprint.map((point) => localToWorld(item, point)))
+      - effectiveY(item, ctx) - loftBedMetrics(item.params).mattressTop;
+    checks.push({
+      id: `headroom-${item.id}`, label: `Kopffreiheit · ${item.name}`, value: cm(headroom),
+      severity: headroom >= opts.userHeight * 0.48 ? 'ok' : headroom > 0 ? 'warn' : 'error', sort: headroom,
+    });
+    if (headroom < opts.userHeight * 0.48) warnings.push({
+      severity: headroom > 0 ? 'warn' : 'error', category: 'Ergonomie',
+      message: `${item.name}: geringste Kopffreiheit über der Matratze ${cm(headroom)}.`, itemIds: [item.id],
+    });
+  }
+  for (const message of room.constructionErrors) warnings.push({ severity: 'error', category: 'Raumaufmaß', message });
 
   // --- Ergonomie ---
   const ergo = analyzeDesk(effItems, boxes, room, ctx, opts, warnings);
   if (ergo) {
     const far = ergo.windowDistance > 3.2;
-    if (!custom || Number.isFinite(ergo.windowDistance)) {
+    if (!generalCriteria || Number.isFinite(ergo.windowDistance)) {
       checks.push({ id: 'daylight', label: 'Tageslicht am Schreibtisch', value: far ? `kaum · ${cm(ergo.windowDistance)} zum Fenster` : `${ergo.lightSide} · ${cm(ergo.windowDistance)} zum Fenster`, severity: far ? 'info' : ergo.lightSide === (opts.rightHanded ? 'links' : 'rechts') && ergo.windowDistance < 2.2 ? 'ok' : ergo.lightSide === 'links' || ergo.lightSide === 'rechts' ? 'info' : 'warn', sort: -ergo.windowDistance });
     }
     checks.push({ id: 'deskmax', label: 'Max. Tischhöhe', value: `${cm(ergo.maxHeight)}${ergo.maxHeightLimiter ? ` (${ergo.maxHeightLimiter})` : ''}`, severity: ergo.maxHeight >= ERGO.standDeskFactor * opts.userHeight ? 'ok' : 'warn', sort: ergo.maxHeight });
@@ -332,7 +360,7 @@ export function analyzePlan(plan: PlanState, room: ResolvedRoom, opts: AnalysisO
     projection = analyzeProjection(scr, effItems, boxes, room, ctx, warnings);
     const rect = projection.actual ?? projection.rect;
     for (const it of effItems) {
-      if (!custom && !['couch', 'sofaElement', 'armchair', 'loftBed', 'bed', 'diningChair'].includes(it.type)) continue;
+      if (!generalCriteria && !['couch', 'sofaElement', 'armchair', 'loftBed', 'bed', 'diningChair'].includes(it.type)) continue;
       const def = getDef(it.type);
       for (const a of def.anchors?.(it.params, ctx) ?? []) {
         if (a.kind === 'desk') continue;
@@ -363,24 +391,24 @@ export function analyzePlan(plan: PlanState, room: ResolvedRoom, opts: AnalysisO
         warnings.push({ severity: v.severity, category: 'Sichtachsen', message: `${v.label}: ${why.join(' · ') || 'eingeschränkt'}`, itemIds: [v.itemId] });
       }
     }
-    const seats = viewers.filter((v) => v.kind === 'viewer' && (custom || v.label.startsWith('Couch') || v.label.startsWith('Sofa-Element')));
+    const seats = viewers.filter((v) => v.kind === 'viewer' && (generalCriteria || v.label.startsWith('Couch') || v.label.startsWith('Sofa-Element')));
     const best = seats.length ? seats.reduce((a, b) => (scoreViewer(a) > scoreViewer(b) ? a : b)) : undefined;
     checks.push({ id: 'image', label: 'Bild', value: `${cm(rect.w)} breit${projection.fits && projection.fits !== 'ok' ? ' (Beamer passt nicht)' : ''}`, severity: projection.fits && projection.fits !== 'ok' ? 'warn' : projection.wallOk ? 'ok' : 'warn', sort: rect.w });
     checks.push({ id: 'beam', label: 'Lichtkegel frei', value: projection.lens ? `${Math.round((1 - projection.blockedFraction) * 100)} %` : 'kein Beamer', severity: !projection.lens ? 'info' : projection.blockedFraction > 0.01 ? 'error' : projection.headShadows.length ? 'warn' : 'ok', sort: 1 - projection.blockedFraction });
-    if (best) checks.push({ id: 'couchview', label: custom ? 'Sitzplatz → Bild' : 'Couch → Bild', value: `${Math.round(best.hAngle)}° Sehwinkel · ${Math.round(best.offAxis)}° seitlich · ${Math.round(best.visible * 100)} % sichtbar`, severity: best.severity, sort: scoreViewer(best) });
-    else if (!custom) checks.push({ id: 'couchview', label: 'Couch → Bild', value: 'keine Couch', severity: 'warn' });
+    if (best) checks.push({ id: 'couchview', label: generalCriteria ? 'Sitzplatz → Bild' : 'Couch → Bild', value: `${Math.round(best.hAngle)}° Sehwinkel · ${Math.round(best.offAxis)}° seitlich · ${Math.round(best.visible * 100)} % sichtbar`, severity: best.severity, sort: scoreViewer(best) });
+    else if (!generalCriteria) checks.push({ id: 'couchview', label: 'Couch → Bild', value: 'keine Couch', severity: 'warn' });
     const bedV = viewers.find((v) => v.kind === 'lying');
-    if (bedV) checks.push({ id: 'bedview', label: custom || items.find((it) => it.id === bedV.itemId)?.type === 'bed' ? 'Bett → Bild' : 'Hochbett → Bild', value: `${Math.round(bedV.visible * 100)} % sichtbar · ${Math.round(bedV.offAxis)}° seitlich`, severity: bedV.severity, sort: scoreViewer(bedV) });
-  } else if (!custom || items.some((it) => it.type === 'projector')) {
+    if (bedV) checks.push({ id: 'bedview', label: generalCriteria || items.find((it) => it.id === bedV.itemId)?.type === 'bed' ? 'Bett → Bild' : 'Hochbett → Bild', value: `${Math.round(bedV.visible * 100)} % sichtbar · ${Math.round(bedV.offAxis)}° seitlich`, severity: bedV.severity, sort: scoreViewer(bedV) });
+  } else if (!generalCriteria || items.some((it) => it.type === 'projector')) {
     warnings.push({ severity: 'info', category: 'Heimkino', message: 'Keine Projektionsfläche platziert.' });
   }
   const seatCount = effItems.reduce((n, it) => {
-    if (!custom && !['couch', 'sofaElement', 'armchair'].includes(it.type)) return n;
+    if (!generalCriteria && !['couch', 'sofaElement', 'armchair'].includes(it.type)) return n;
     const anchors = getDef(it.type).anchors?.(it.params, ctx) ?? [];
     return n + anchors.filter((anchor) => anchor.kind === 'viewer').length;
   }, 0);
-  if (!custom || seatCount > 0) {
-    checks.push({ id: 'seats', label: custom ? 'Sitzplätze' : 'Sitzplätze (Couch/Sessel)', value: `${seatCount}`, severity: custom ? 'info' : seatCount >= 3 ? 'ok' : seatCount >= 2 ? 'info' : 'warn', sort: seatCount });
+  if (!generalCriteria || seatCount > 0) {
+    checks.push({ id: 'seats', label: generalCriteria ? 'Sitzplätze' : 'Sitzplätze (Couch/Sessel)', value: `${seatCount}`, severity: generalCriteria ? 'info' : seatCount >= 3 ? 'ok' : seatCount >= 2 ? 'info' : 'warn', sort: seatCount });
   }
 
   const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -465,7 +493,7 @@ function analyzeProjection(scr: ItemState, items: ItemState[], boxes: WorldBox[]
     }
     for (const op of room.openings.filter((o) => o.segment === wallSeg)) {
       if (t1 > op.start && t0 < op.end && rect.corners[0][1] < op.top &&
-        (room.config.layout !== 'custom' || rect.corners[2][1] > op.sill)) {
+        (op.muntin || rect.corners[2][1] > op.sill)) {
         res.wallOk = false;
         warnings.push({ severity: 'error', category: 'Heimkino', message: `Bild überdeckt ${op.label}.`, itemIds: [scr.id] });
       }
@@ -618,7 +646,7 @@ function analyzeDesk(items: ItemState[], boxes: WorldBox[], room: ResolvedRoom, 
 
   // Tageslicht
   const windows = room.openings.filter((o) => o.id === 'window');
-  const win = room.config.layout === 'custom' && windows.length
+  const win = windows.length
     ? windows.reduce((nearest, opening) => dist(center, opening.center) < dist(center, nearest.center) ? opening : nearest)
     : windows[0];
   const facing = localDirToWorld(d, [0, 0, -1]);

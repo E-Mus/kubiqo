@@ -6,3 +6,11 @@ dist
 /showcase/renders/
 /showcase/test/
 /showcases/
+
+# Persönliche Exporte und Aufmaß-Hilfen bleiben lokal.
+/exports/*.json
+/projekte/*.json
+/showcase/*.json
+/src/layouts/presets.ts
+/scripts/plate-calc.ts
+/scripts/export-olli.ts

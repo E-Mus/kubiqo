@@ -4,8 +4,8 @@
 
 - **Einheiten**: intern Meter, UI zeigt Zentimeter. Nur das Aufmaß in `config/room.ts`
   ist in cm notiert (so wie gemessen) und wird von `resolveRoom()` umgerechnet.
-- **Koordinaten**: Ursprung oben links an der Balkonseite, `x` nach rechts, Skizzen-`y` = Three.js-`z`
-  (nach unten / zur Tür). Drehung `rot` um +Y; `rot = 0` heißt: Vorderseite zeigt nach +z.
+- **Koordinaten**: Ursprung oben links in der Grundrisszeichnung, `x` nach rechts, Skizzen-`y` = Three.js-`z`
+  (nach unten). Drehung `rot` um +Y; `rot = 0` heißt: Vorderseite zeigt nach +z.
 - **Projektzustand**: Jedes Projekt hält `RoomConfig`, `PlanState`, `Settings` und gespeicherte Varianten. Szene und Analyse werden daraus abgeleitet.
 - **Parametrische Möbel**: Jedes Möbel ist eine Funktion `build(params, builder)`, die *gleichzeitig*
   Meshes und Kollisionskörper erzeugt. Dadurch passen Kollisionen immer zur Geometrie, und dieselbe
@@ -14,19 +14,26 @@
 ## Projektverwaltung und Assistent
 
 - `core/projects.ts` definiert den Assistenten-Datentyp in Zentimetern, validiert Maße und Öffnungen und baut die Konfiguration. `config/room.ts` liefert die aufgelöste Geometrie in Metern. Öffnungen laufen vom Anfang des jeweils im Uhrzeigersinn nummerierten Wandsegments aus. Die L-Form verwendet eine Aussparung oben rechts, die Form `chamfer` eine schräge Wand unten links. Beim Wechsel der Form bleiben Öffnungen über `mapWallToShape` an derselben Raumseite. Fenster aus dem Assistenten haben einen oder zwei Flügel (`leaves`).
-- `RoomConfig.layout === 'custom'` wählt den allgemeinen Grundriss mit `projectOpenings`. Konfigurationen ohne diesen Eintrag verwenden die WG-Maßkette und den bestehenden Balkonaufbau. `RoomBuilder` und die Analyse nutzen für beide dieselbe aufgelöste Geometrie.
+- Der Assistent speichert die Öffnungen als `projectOpenings`. Die historische WG-Maßkette löst Kastenfenster, Oberlichter, Balkontür und Eingangstür in dasselbe `Opening`-Modell mit Rahmen, Glas- und Flügelebenen auf. Kamera, Grafik, Kollision und Bericht verwenden die aufgelöste Raumkontur. Die historisch auf das WG-Zimmer abgestimmten Vergleichsregeln bleiben für dessen gespeicherte Varianten verfügbar.
+- `room/construction.ts` löst Dachschrägen als Ebenen und feste Bauteile als metrische Geometrie auf. Einrichtung, Laufwege, 3D-Oberflächen und PDF-Schnitte nutzen daraus dieselben Körper und lichten Höhen.
 - `ui/Projects.ts` kapselt Projektübersicht und Assistent. `ui/ProjectPlanPreview.ts` zeichnet die Vorschau, und `ui/App.ts` verbindet beide mit dem `Planner`. `layouts/starters.ts` definiert die Starteinrichtungen und verwendet dieselbe Platzierung wie der Editor.
-- Beim ersten Start ohne frühere Daten legt `openProjectWorkspace` die Beispielprojekte aus `projects/examples.ts` an. Ihre Varianten sind gespeicherte Varianten. Die Einrichtungskonzepte in `layouts/presets.ts` erscheinen nicht mehr in der Oberfläche. Sie liefern die WG-Varianten des Beispiels und bleiben für `npm run validate` und die Showcases erhalten.
+- `ProjectWorkspace.apartments` gruppiert Raumprojekte über ihre IDs. Ein Raum gehört höchstens einer Wohnung an. Die Wohnungssicherung nutzt dasselbe JSON-Format mit den zugeordneten Projekten. Beim Import passt `restoreProjectBackup` die Mitgliedschaften an die Kennungen der importierten Räume an. Szene, Analyse, Historie und Varianten bleiben auf den jeweils aktiven Raum bezogen.
+- Beim ersten Start ohne frühere Daten legt `openProjectWorkspace` die Beispielprojekte aus `projects/examples.ts` an. Ihre synthetischen Varianten erscheinen in der Variantenliste und dienen als Referenz für `npm run validate`.
 - `ui/logo.ts` enthält das kubiqo-Logo (Schriftzug und kompaktes „k“). `index.html` hat dieselbe Grafik für Ladebildschirm und Favicon.
 - `ui/Loader.ts` steuert den Ladebildschirm aus `index.html`. `main.ts` lädt die App als eigenen Chunk nach. Start und Projektwechsel warten auf `Planner.prepareView()` (Shader kompilieren, Schatten, erstes Bild).
 - `ui/boot/` enthält das Möbel-Tetris im Ladebildschirm. Ein Klick aufs Logo startet es, im Ladebildschirm oder über das Logo in der Kopfleiste (`Loader.openGame()`). Es liegt im kleinen Start-Chunk und ist deshalb schon spielbar, während die App lädt. `tetris.ts` enthält die Regeln ohne DOM: Jede Bewegung prüft vorher alle Zielzellen, sodass sich Steine nie überlappen. `pieces.ts` enthält Formen und Grafiken; abgelegte Zellen zeigen ihren Ausschnitt der vorgerenderten Grafik. `BootGame.ts` übernimmt Zeichnen und Eingabe. Solange jemand spielt, fängt es die Tasten ab, und `Loader.hide()` wartet auf **Zum Planer**.
-- Der Speicher `roomplanner.projects.v1` enthält Projekte und die aktive Projekt-ID. Beim ersten Laden übernimmt der Planner die früheren `wgplanner.*`-Einträge. Beim Wechsel speichert er offene Änderungen und verwaltet den Undo-Verlauf je Projekt für die laufende Sitzung. Der JSON-Export bleibt beim Format `wg-zimmer-planner` Version 1 und ergänzt Projektname und Einstellungen.
+- `core/workspaceStorage.ts` speichert Projekte und die aktive Projekt-ID in IndexedDB. Beim ersten Laden übernimmt es die Daten aus `roomplanner.projects.v1` oder früheren `wgplanner.*`-Einträgen. LocalStorage nimmt bei fehlendem Zugriff auf IndexedDB den aktuellen Stand auf und kann einen noch laufenden Schreibauftrag bei der Navigation sichern. Eine transaktionale Revisionsprüfung verhindert, dass ein zweiter Tab einen bereits neueren Stand überschreibt. Beim Wechsel speichert der Planner offene Änderungen und verwaltet den Undo-Verlauf je Projekt für die laufende Sitzung. Der einzelne JSON-Export nutzt `wg-zimmer-planner` Version 1. Die vollständige Sicherung speichert die gesamte Projektliste mit Auswahl und Varianten.
 
 ## Darstellung und Kamerafahrt
 
 - `scene/Planner.ts` fordert Frames bei Änderungen an. Ziehen und Gizmo bündeln Eingaben pro Frame. Die vollständige Analyse läuft am Ende der Interaktion. Animationen für Türen, Beleuchtung und den Tageslauf halten ihre Frames selbst aktiv.
 - `render/Viewport.ts` verwendet beim Bewegen einen günstigeren Renderpfad ohne Ambient Occlusion. Bei Stillstand und für Screenshots greift die gewählte Bildqualität. Schattenkarten werden bei Licht- oder Geometrieänderungen aktualisiert.
-- `ui/RoomTrailer.ts` nutzt eine eigene Kamera auf Basis der Raumgrenzen. Die Aufnahme verwendet `canvas.captureStream` und `MediaRecorder`. Für die Dev-Showcases wählst du den WG-Grundriss und das benötigte Einrichtungskonzept.
+- `ui/RoomTrailer.ts` nutzt eine eigene Kamera auf Basis der Raumgrenzen. Die Aufnahme verwendet `canvas.captureStream` und `MediaRecorder`. Die Dev-Showcases verwenden lokale Kameravorgaben für ein Demonstrationsprojekt.
+
+## Berichte und Variantensuche
+
+- `report/model.ts` stellt Varianten, Modellmaße, Analyse, Artikelangaben und Lichtstudien zusammen. `report/pdf.ts` erzeugt A4-Dokumente im Browser. Grundrisse, Flächenkarten und Schnitte bestehen aus PDF-Vektoren. Die Renderings kommen aus einer separaten 3D-Szene. Der Planer behält während des Exports seinen Einrichtungsstand und seinen Undo-Verlauf.
+- `generator/generate.ts` sucht mit reproduzierbaren Starts und anschließender Optimierung nach passenden Anordnungen. Gesperrte Möbel bleiben fest. `generator/worker.ts` führt die Suche außerhalb des UI-Threads aus. Die Analyse prüft jeden ausgegebenen Vorschlag. Das Arbeitspensum ist begrenzt, damit der Seed unabhängig von der Prozessorauslastung dasselbe Ergebnis liefert.
 
 ## Module
 
@@ -52,9 +59,7 @@ src/
 ├─ analysis/
 │  ├─ clearance.ts     5-cm-Raster, Chamfer-Distanzfeld, Maximin-Dijkstra (breitester Weg)
 │  └─ analysis.ts      Gesamtbericht: Kollisionen, Wege, Fenster, Ergonomie, Projektion, Sichtachsen
-├─ projects/examples.ts Beispielprojekte „Altbau-Loft mit Balkon“ und „Plattenbude mit Schräge“ für den ersten Start und die Projektübersicht
-├─ projects/olli.ts    Zimmer Olli: Aufmaß, Möbelbestand, Varianten A–D → projekte/zimmer-olli.json
-├─ layouts/presets.ts  Varianten A–F (in cm wie in der Skizze), mit Begründung
+├─ projects/examples.ts Synthetische Beispielprojekte für den ersten Start und die Projektübersicht
 ├─ room/RoomBuilder.ts Wände als Extrusion mit Aussparungen + Gehrungsfüller, Kastenfenster,
 │                      Balkontür, Eingangstür (animierte Flügel), Balkon, Decke, Boden
 ├─ render/

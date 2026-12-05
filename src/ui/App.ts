@@ -12,6 +12,9 @@ import { legalLinks } from './Legal';
 import { MARK_SVG, WORDMARK_SVG } from './logo';
 import { RoomTrailer } from './RoomTrailer';
 import { openSettings } from './Settings';
+import { openPdfReport } from './PdfReport';
+import { hasProjectLink } from '../core/projectShare';
+import type { openWorkspaceStorage } from '../core/workspaceStorage';
 
 export class App {
   planner!: Planner;
@@ -40,7 +43,7 @@ export class App {
   private projects: ProjectsUI;
   private trailer: RoomTrailer;
 
-  constructor(root: HTMLElement, private readonly loader = new Loader()) {
+  constructor(root: HTMLElement, opened: Awaited<ReturnType<typeof openWorkspaceStorage>>, private readonly loader = new Loader()) {
     this.root = root;
     root.append(
       this.projectBar,
@@ -49,13 +52,14 @@ export class App {
       this.status,
       this.toastEl,
     );
-    this.planner = new Planner(this.viewportEl);
+    this.planner = new Planner(this.viewportEl, opened);
     const p = this.planner;
     (window as unknown as { planner: Planner }).planner = p; // für die Browser-Konsole
     this.projects = new ProjectsUI({
       list: () => p.listProjects(),
+      listApartments: () => p.listApartments(),
       open: (id) => this.behindLoader('Projekt wird geöffnet …', () => p.openProject(id)),
-      create: (setup) => this.behindLoader('Projekt wird angelegt …', () => p.createProject(setup)),
+      create: (setup, apartmentId) => this.behindLoader('Projekt wird angelegt …', () => p.createProject(setup, apartmentId)),
       duplicate: (id, name) => this.behindLoader('Projekt wird dupliziert …', () => p.duplicateProject(id, name)),
       rename: (id, name) => p.renameProject(id, name),
       editRoom: (id, setup) => p.editProjectRoom(id, setup),
@@ -64,9 +68,16 @@ export class App {
         ? this.loader.run('Projekt wird gelöscht …', () => p.deleteProject(id), () => p.prepareView())
         : p.deleteProject(id),
       addExample: (exampleId) => this.behindLoader('Beispielprojekt wird geladen …', () => p.addExampleProject(exampleId)),
+      exportBackup: () => p.exportBackup(),
+      importBackup: (text) => p.importBackup(text),
+      createApartment: (name) => p.createApartment(name),
+      renameApartment: (id, name) => p.renameApartment(id, name),
+      dissolveApartment: (id) => p.dissolveApartment(id),
+      assignRoom: (projectId, apartmentId) => p.assignRoomToApartment(projectId, apartmentId),
+      exportApartment: (id) => p.exportApartment(id),
     });
     this.trailer = new RoomTrailer(p, root, this.viewportEl);
-    const left = new LeftPanel(p, () => openCompare(p), () => openSaveDialog(p), () => this.projects.editActiveRoom());
+    const left = new LeftPanel(p, () => openCompare(p), () => openSaveDialog(p), () => this.projects.editActiveRoom(), () => this.proposeVariants());
     this.leftWrap.append(left.el);
     const props = new PropertiesPanel(p);
     const analysis = new AnalysisPanel(p);
@@ -116,13 +127,34 @@ export class App {
 
   /** Nach dem Ladebildschirm: beim ersten Besuch die Projektübersicht zeigen */
   welcome() {
-    if (this.planner.showProjectWelcome) this.projects.show();
+    window.addEventListener('hashchange', () => this.openShareFromUrl());
+    if (!this.openShareFromUrl() && this.planner.showProjectWelcome) this.projects.show();
+  }
+
+  private openShareFromUrl() {
+    const hash = location.hash;
+    if (!hasProjectLink(hash)) return false;
+    void import('./ProjectShare').then(({ importSharedProject }) => {
+      if (location.hash !== hash) return;
+      return importSharedProject(
+        (text) => this.behindLoader('Geteiltes Projekt wird importiert …', () => this.planner.importJSON(text)),
+        (message) => this.planner.emit('toast', { text: message, kind: 'error' }),
+      );
+    }).catch(() => this.planner.emit('toast', { text: 'Der Projektlink konnte nicht geöffnet werden.', kind: 'error' }));
+    return true;
   }
 
   /** Umbau hinter dem Ladebildschirm; Fehler erscheinen als Hinweis */
   private behindLoader(label: string, work: () => void | string) {
     void this.loader.run(label, work, () => this.planner.prepareView()).then((result) => {
       if (typeof result === 'string') this.planner.emit('toast', { text: result, kind: 'error' });
+    });
+  }
+
+  private proposeVariants() {
+    void import('./GenerateVariants').then(({ openGenerateVariants }) => openGenerateVariants(this.planner)).catch((error: unknown) => {
+      console.error('Die Variantensuche konnte nicht geöffnet werden.', error);
+      this.planner.emit('toast', { text: 'Die Variantensuche konnte nicht geöffnet werden.', kind: 'error' });
     });
   }
 
@@ -148,6 +180,7 @@ export class App {
       this.variantSelect,
       btn(I.save, 'Variante speichern', () => openSaveDialog(p)),
       btn(I.columns, 'Varianten vergleichen', () => openCompare(p)),
+      btn(I.plus, 'Varianten vorschlagen', () => this.proposeVariants()),
     );
     variants.classList.add('project-variant-actions');
 
@@ -226,10 +259,15 @@ export class App {
       group(
         btn(I.upload, 'JSON als Projekt importieren', () => file.click()),
         btn(I.download, 'Projekt als JSON exportieren', () => p.exportJSON()),
+        btn(I.copy, 'Projekt teilen und 3D exportieren', () => {
+          void import('./ProjectShare').then(({ openProjectShare }) => openProjectShare(p))
+            .catch(() => p.emit('toast', { text: 'Teilen konnte nicht geöffnet werden.', kind: 'error' }));
+        }),
+        h('button', { type: 'button', class: 'tb-btn tb-pdf', title: 'PDF-Bericht erstellen', 'aria-label': 'PDF-Bericht erstellen', onclick: () => openPdfReport(p) }, 'PDF'),
         btn(I.camera, 'Screenshot (PNG)', () => p.screenshot()),
         btn(I.film, 'Automatische Kamerafahrt und Video', () => this.trailer.open()),
         btn(I.info, 'Tastenkürzel (?)', () => this.showHelp(), 'desktop-help'),
-        btn(I.gear, 'Einstellungen', () => openSettings()),
+        btn(I.gear, 'Einstellungen', () => openSettings(p.storageStatus())),
         file,
       ),
       group(
@@ -320,23 +358,37 @@ export class App {
   private updateHint() {
     const p = this.planner;
     const t: Record<ToolMode, string> = {
-      select: 'Klicken = auswählen · Ziehen = verschieben (Alt: ohne Einrasten) · R/⇧R drehen · Pfeile 1 cm (⇧ 10 cm) · Entf löschen',
+      select: 'Klicken = auswählen · ⇧-Klick oder ⇧-Rahmen = Auswahl erweitern · Ziehen = verschieben',
       move: 'Gizmo-Pfeile ziehen · Einrasten an Raster und Wand aktiv',
       rotate: 'Gizmo-Ring ziehen · 5°-Raster beim Einrasten',
       measure: 'Zwei Punkte anklicken · ⇧ achsparallel · Esc abbrechen',
     };
-    this.hintEl.textContent = t[p.tool];
+    this.hintEl.textContent = p.selectionIds.length > 1 && (p.tool === 'move' || p.tool === 'rotate')
+      ? 'Mehrfachauswahl im Auswahlwerkzeug ziehen · R dreht gemeinsam · Pfeile verschieben'
+      : t[p.tool];
   }
 
   private bindStatus() {
     const p = this.planner;
-    this.status.append(this.cursorEl, this.selEl, this.sumEl, h('span', { class: 'st-flex' }), this.hintEl, legalLinks('legal-links st-legal'));
+    const backup = h('button', { type: 'button', class: 'st-backup', onclick: () => p.exportBackup() }, 'Sicherung empfohlen');
+    const storage = () => {
+      const state = p.storageStatus();
+      backup.hidden = !state.backupSuggested && !state.problem;
+      backup.textContent = state.problem ? 'Projekte sichern' : 'Sicherung empfohlen';
+      backup.title = state.problem ? 'Der Arbeitsstand konnte nicht gespeichert werden. Als JSON sichern.'
+        : 'Alle Projekte als JSON sichern';
+    };
+    p.on('storage', storage);
+    storage();
+    this.status.append(this.cursorEl, backup, this.selEl, this.sumEl, h('span', { class: 'st-flex' }), this.hintEl, legalLinks('legal-links st-legal'));
     p.on('cursor', (c) => {
       this.cursorEl.textContent = c ? `x ${(c[0] * 100).toFixed(1).replace('.', ',')} · y ${(c[1] * 100).toFixed(1).replace('.', ',')} cm` : '–';
     });
     const sel = () => {
       const it = p.getItem(p.selection);
-      this.selEl.textContent = it ? `${it.name} · ${Math.round((it.rot * 180) / Math.PI)}°` : `${p.plan.items.length} Objekte`;
+      this.selEl.textContent = p.selectionIds.length > 1 ? `${p.selectionIds.length} Objekte ausgewählt`
+        : it ? `${it.name} · ${Math.round((it.rot * 180) / Math.PI)}°` : `${p.plan.items.length} Objekte`;
+      this.updateHint();
     };
     p.on('selection', sel);
     p.on('plan', sel);
@@ -382,10 +434,12 @@ export class App {
     const rows: [string, string][] = [
       ['1–7', 'Perspektive, Draufsicht, Isometrie, Begehen, Schreibtisch, Sitzmöbel, Bett'],
       ['V / G / E / M', 'Werkzeug: Auswählen, Verschieben, Drehen, Messen'],
+      ['⇧-Klick / ⇧-Rahmen', 'Weitere Objekte zur Auswahl hinzufügen'],
       ['Ziehen', 'Möbel verschieben (rastet an Raster und Wänden ein, Alt = frei)'],
       ['R / ⇧R', 'Auswahl um 15° / 90° drehen'],
       ['Pfeiltasten', 'Auswahl um 1 cm verschieben (⇧ = 10 cm)'],
       ['⌘D', 'Duplizieren'],
+      ['⌘C / ⌘V', 'Möbel kopieren und in diesem oder einem anderen Projekt einfügen'],
       ['Entf', 'Entfernen'],
       ['⌘Z / ⇧⌘Z', 'Rückgängig / Wiederholen'],
       ['F / Doppelklick', 'Auf Auswahl fokussieren'],

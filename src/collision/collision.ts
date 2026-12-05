@@ -6,17 +6,19 @@
  * Überschneidungen mit Säulen, Kopfbändern, Regalen usw.
  */
 import type { ItemState, PlanState, V2, V3 } from '../core/types';
-import { add, convexOverlap, dist, pointInPolygon, rotY, signedDistToPolygon } from '../core/math2d';
+import { add, convexOverlap, dist, mul, pointInPolygon, rotY, signedDistToPolygon } from '../core/math2d';
 import { leafSweep, type Leaf, type ResolvedRoom } from '../config/room';
-import { collidersFor, getDef } from '../furniture/registry';
+import { collidersFor, getDef, itemBuildContext } from '../furniture/registry';
 import type { BuildContext, Collider } from '../furniture/types';
+import { fixtureCorners, minCeiling, type FixtureKind } from '../room/construction';
 
 export const TOL = 0.002;
 
 export interface WorldBox {
   itemId: string;
   itemName: string;
-  type: ItemState['type'];
+  type: ItemState['type'] | 'fixture';
+  fixtureKind?: FixtureKind;
   tag: string;
   cx: number; cy: number; cz: number;
   hx: number; hy: number; hz: number;
@@ -26,7 +28,7 @@ export interface WorldBox {
 }
 
 export function effectiveY(item: ItemState, ctx: BuildContext): number {
-  const r = getDef(item.type).resolveY?.(item.params, ctx);
+  const r = getDef(item.type).resolveY?.(item.params, itemBuildContext(item, ctx));
   return r ?? item.y;
 }
 
@@ -75,11 +77,24 @@ export function itemWorldBoxes(item: ItemState, ctx: BuildContext): WorldBox[] {
   return collidersFor(item, ctx).map((c) => colliderToWorld(item, c, y));
 }
 
-export function allWorldBoxes(plan: PlanState, ctx: BuildContext): WorldBox[] {
-  return plan.items.flatMap((it) => (getDef(it.type).walkable ? [] : itemWorldBoxes(it, ctx)));
+export function fixtureWorldBoxes(room: ResolvedRoom, avoid?: 'radiator'): WorldBox[] {
+  return room.fixtures.filter((fixture) => fixture.solid && (!avoid || fixture.kind === avoid)).map((fixture) => {
+    const { id, label, kind, x, z, y, rot, height } = fixture;
+    const width = fixture.width + (avoid ? 0.2 : 0), depth = fixture.depth + (avoid ? 0.2 : 0);
+    return {
+      itemId: id, itemName: label, type: 'fixture', fixtureKind: kind, tag: label,
+      cx: x, cy: y + height / 2, cz: z, hx: width / 2, hy: height / 2, hz: depth / 2,
+      rot, yMin: y, yMax: y + height, corners: fixtureCorners({ ...fixture, width, depth }),
+    };
+  });
 }
 
-export type CollisionKind = 'item' | 'wall' | 'ceiling' | 'opening' | 'zone';
+export function allWorldBoxes(plan: PlanState, ctx: BuildContext, room?: ResolvedRoom): WorldBox[] {
+  const fixtures = room ? fixtureWorldBoxes(room) : [];
+  return [...plan.items.flatMap((it) => (getDef(it.type).walkable ? [] : itemWorldBoxes(it, ctx))), ...fixtures];
+}
+
+export type CollisionKind = 'item' | 'wall' | 'ceiling' | 'opening' | 'zone' | 'fixture';
 
 export interface Collision {
   kind: CollisionKind;
@@ -120,7 +135,7 @@ export function itemClearZones(item: ItemState) {
 }
 
 export function detectCollisions(plan: PlanState, room: ResolvedRoom, ctx: BuildContext, boxes?: WorldBox[]): Collision[] {
-  const all = boxes ?? allWorldBoxes(plan, ctx);
+  const all = boxes ?? allWorldBoxes(plan, ctx, room);
   const out: Collision[] = [];
   const pairs = new Map<string, Collision>();
 
@@ -128,7 +143,7 @@ export function detectCollisions(plan: PlanState, room: ResolvedRoom, ctx: Build
   for (let i = 0; i < all.length; i++) {
     for (let j = i + 1; j < all.length; j++) {
       const a = all[i], b = all[j];
-      if (a.itemId === b.itemId) continue;
+      if (a.itemId === b.itemId || (a.type === 'fixture' && b.type === 'fixture')) continue;
       const d = boxesOverlap(a, b);
       if (d <= 0) continue;
       const key = [a.itemId, a.tag, b.itemId, b.tag].join('|');
@@ -139,8 +154,8 @@ export function detectCollisions(plan: PlanState, room: ResolvedRoom, ctx: Build
         continue;
       }
       const c: Collision = {
-        kind: 'item',
-        itemIds: [a.itemId, b.itemId],
+        kind: a.type === 'fixture' || b.type === 'fixture' ? 'fixture' : 'item',
+        itemIds: [a, b].filter((box) => box.type !== 'fixture').map((box) => box.itemId),
         message: `${a.itemName} (${a.tag}) ↔ ${b.itemName} (${b.tag})`,
         boxes: [a, b],
         depth: d,
@@ -151,9 +166,9 @@ export function detectCollisions(plan: PlanState, room: ResolvedRoom, ctx: Build
   }
 
   // Möbel ↔ Wände / Decke
-  const H = room.height;
   const wallHits = new Map<string, Collision>();
   for (const b of all) {
+    if (b.type === 'fixture') continue;
     let worst = 0;
     for (const c of b.corners) worst = Math.min(worst, signedDistToPolygon(c, room.polygon));
     // einspringende Raumecken, die in den Körper ragen
@@ -166,6 +181,7 @@ export function detectCollisions(plan: PlanState, room: ResolvedRoom, ctx: Build
       if (c) { c.boxes.push(b); c.depth = Math.max(c.depth, -worst); }
       else wallHits.set(k, { kind: 'wall', itemIds: [b.itemId], message: `${b.itemName} ragt in die Wand (${b.tag})`, boxes: [b], depth: -worst });
     }
+    const H = minCeiling(room, b.corners);
     if (b.yMax > H + 0.003) {
       out.push({ kind: 'ceiling', itemIds: [b.itemId], message: `${b.itemName} stößt an die Decke (${b.tag})`, boxes: [b], depth: b.yMax - H });
     }
@@ -300,7 +316,10 @@ export function leafFreeFraction(leaf: Leaf, boxes: WorldBox[], steps = 18): num
   const rel = boxes.filter((b) => b.tag !== 'Vorhang' && yOverlap(b, leaf) > TOL);
   if (!rel.length) return 1;
   const hit = (f: number) => {
-    const poly = leafSweep({ ...leaf, openAngle: leaf.openAngle * f }, 6);
+    const poly = leafSweep({
+      ...leaf, openAngle: leaf.openAngle * f, tiltAngle: leaf.tiltAngle === undefined ? undefined : leaf.tiltAngle * f,
+      slide: leaf.slide ? mul(leaf.slide, f) : undefined,
+    }, 6);
     const zb = bboxOf(poly);
     return rel.some((b) => bboxHit(zb, b.corners) && convexOverlap(poly, b.corners) > TOL);
   };

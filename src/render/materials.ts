@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import type { FloorFinish } from '../config/room';
 import type { MaterialProvider } from '../furniture/builder';
-import { capTexture, drumTexture, fabricTexture, facadeTexture, floorTexture, graffitiTexture, paintedFloorTextures, plasterTexture, signTexture, sprayTexture, stripeTexture, terminalTexture, testPatternTexture, desktopTexture, epaperTexture, travertineTexture, woodTexture } from './textures';
+import { capTexture, drumTexture, fabricTexture, facadeTexture, floorTexture, graffitiTexture, herringboneTexture, mineralFloorTexture, paintedFloorTextures, plasterTexture, signTexture, sprayTexture, stripeTexture, terminalTexture, testPatternTexture, desktopTexture, epaperTexture, travertineTexture, woodTexture } from './textures';
 
 type Factory = () => THREE.Material;
 
@@ -51,9 +52,12 @@ export class MaterialLibrary implements MaterialProvider {
     return m;
   }
 
-  floorMaterial(finish: 'paintedRed' | 'oak', wear: number): THREE.Material {
+  floorMaterial(finish: FloorFinish, wear: number): THREE.Material {
     if (this.white) return this.whiteFor('floor', this.get('wall'));
-    if (finish === 'oak') return this.get('floor');
+    if (finish !== 'paintedRed') {
+      const key = `floor_${finish}`;
+      return this.get(this.factories.has(key) ? key : 'floor');
+    }
     const key = `floor_painted_${Math.round(wear * 20)}`;
     let m = this.cache.get(key);
     if (!m) {
@@ -144,6 +148,19 @@ export class MaterialLibrary implements MaterialProvider {
       const map = floorTexture();
       return new THREE.MeshPhysicalMaterial({ map, roughness: 0.52, clearcoat: 0.18, clearcoatRoughness: 0.45, bumpMap: map, bumpScale: 0.4 });
     });
+    const floorSurface = (texture: () => THREE.Texture, roughness: number, bumpScale: number, color = 0xffffff) => () => {
+      const map = texture();
+      return new THREE.MeshStandardMaterial({ color, map, roughness, bumpMap: map, bumpScale });
+    };
+    F.set('floor_herringbone', floorSurface(herringboneTexture, 0.56, 0.23));
+    F.set('floor_laminate', floorSurface(() => floorTexture(true), 0.63, 0.16));
+    F.set('floor_concrete', floorSurface(() => mineralFloorTexture(false), 0.86, 0.16));
+    F.set('floor_tile', floorSurface(() => mineralFloorTexture(true), 0.56, 0.2));
+    F.set('floor_carpet', floorSurface(() => {
+      const texture = fabricTexture('rug');
+      texture.repeat.set(3.2, 3.2);
+      return texture;
+    }, 0.98, 1.1, 0xdfd2bd));
     F.set('travertine', () => new THREE.MeshStandardMaterial({ map: travertineTexture(), roughness: 0.7 }));
 
     // Wände

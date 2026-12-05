@@ -8,6 +8,7 @@ import { bool, num, str } from '../types';
 // Couchtisch
 // ---------------------------------------------------------------------------
 export const coffeeTable: FurnitureDef = {
+  placement: { zone: 'companion', priority: 26 },
   type: 'coffeeTable',
   label: 'Couchtisch',
   category: 'Wohnen',
@@ -76,6 +77,7 @@ export const screen: FurnitureDef = {
   description: 'Freie Wandfläche, Rahmenleinwand oder Rollo-Leinwand. Einstellbare Größe und Format.',
   defaultName: 'Projektionsfläche',
   wallGap: 0,
+  placement: { zone: 'wall', backToWall: true, avoid: ['window'], priority: 51 },
   params: [
     { key: 'width', label: 'Bildbreite', type: 'number', unit: 'cm', min: 0.8, max: 3.2, step: 0.01, default: 1.8, group: 'Bild', slider: true },
     { key: 'aspect', label: 'Format', type: 'select', default: '16:9', group: 'Bild', options: [{ value: '16:9', label: '16:9' }, { value: '2.35:1', label: '2,35:1 Cinemascope' }, { value: '16:10', label: '16:10' }, { value: '4:3', label: '4:3' }] },
@@ -194,6 +196,7 @@ export const projector: FurnitureDef = {
 // Teppich, Stehleuchte, Pflanze
 // ---------------------------------------------------------------------------
 export const rug: FurnitureDef = {
+  placement: { zone: 'free', priority: 8 },
   type: 'rug',
   label: 'Teppich',
   category: 'Deko',
@@ -209,6 +212,7 @@ export const rug: FurnitureDef = {
   build(p, b) {
     const W = num(p, 'width'), D = str(p, 'shape') === 'round' ? W : num(p, 'depth');
     const mat = str(p, 'color', 'rug_cream');
+    b.collider([-W / 2, 0, -D / 2], [W / 2, 0.012, D / 2], 'Teppich');
     if (str(p, 'shape') === 'round') b.mesh(() => new THREE.CylinderGeometry(0.5, 0.5, 0.012, 64), mat, [0, 0.006, 0], [0, 0, 0], { scale: [W, 1, D], cast: false });
     else b.mesh(() => new RoundedBoxGeometry(W, 0.012, D, 2, 0.005), mat, [0, 0.006, 0], [0, 0, 0], { cast: false });
   },
@@ -220,6 +224,7 @@ export const floorLamp: FurnitureDef = {
   category: 'Deko',
   description: 'Warmweiße Stehleuchte – leuchtet, wenn künstliches Licht aktiviert ist.',
   defaultName: 'Stehleuchte',
+  placement: { zone: 'corner', avoid: ['doorSwing'], priority: 14 },
   params: [
     { key: 'height', label: 'Höhe', type: 'number', unit: 'cm', min: 0.8, max: 2.0, step: 0.01, default: 1.55, group: 'Maße' },
     { key: 'shade', label: 'Schirm Ø', type: 'number', unit: 'cm', min: 0.2, max: 0.6, step: 0.01, default: 0.42, group: 'Maße' },
@@ -244,6 +249,7 @@ export const plant: FurnitureDef = {
   category: 'Deko',
   description: 'Große Zimmerpflanze im Keramiktopf.',
   defaultName: 'Pflanze',
+  placement: { zone: 'corner', prefer: ['nearWindow'], priority: 12 },
   params: [
     { key: 'height', label: 'Höhe', type: 'number', unit: 'cm', min: 0.4, max: 2.4, step: 0.01, default: 1.3, group: 'Maße' },
     { key: 'spread', label: 'Breite', type: 'number', unit: 'cm', min: 0.3, max: 1.4, step: 0.01, default: 0.75, group: 'Maße' },

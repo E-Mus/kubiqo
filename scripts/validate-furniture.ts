@@ -46,6 +46,11 @@ function build(type: FurnitureType, params: Params, label: string) {
 let builds = 0;
 for (const [type, def] of Object.entries(DEFS) as [FurnitureType, (typeof DEFS)[FurnitureType]][]) {
   const base = withDefaults(type, {});
+  for (const companion of def.placement?.companions ?? []) {
+    if (!Object.hasOwn(DEFS, companion.type) || !Number.isFinite(companion.gap) || companion.gap < 0) {
+      errors.push(`${type}: ungültiger Möbelbegleiter ${companion.type}`);
+    }
+  }
   build(type, base, 'Standard'); builds++;
   for (const pd of def.params) {
     if (pd.type !== 'number' || pd.unit !== 'cm') continue;

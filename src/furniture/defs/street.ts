@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import type { Params, V2, V3 } from '../../core/types';
 import type { ClearZone, FurnitureDef, LightPattern, LightSpec } from '../types';
 import type { PartBuilder } from '../builder';
-import { bool, num, str } from '../types';
+import { bool, num, storageLiters, str } from '../types';
 import { CURTAIN_FABRICS, curtainRun } from './curtain';
 import { barrierPanel } from './barrier';
 
@@ -28,6 +28,10 @@ export const chest: FurnitureDef = {
   category: 'Wohnen',
   description: 'Große alte Holztruhe als Couchtisch und Stauraum – Deckel klappt nach hinten auf.',
   defaultName: 'Truhe',
+  storage(p) {
+    const height = num(p, 'height');
+    return { kind: 'closed', liters: storageLiters(num(p, 'width') - 0.044, num(p, 'depth') - 0.044, height - Math.min(0.09, height * 0.2) - 0.022) };
+  },
   variants: [
     { group: 'Ausführung', label: 'Alte Truhe', params: { style: 'old' } },
     { group: 'Ausführung', label: 'Militärkiste', params: { style: 'army' } },
@@ -94,6 +98,10 @@ export const crateShelf: FurnitureDef = {
   category: 'Heimkino',
   description: 'Gestapelte Holz-Obstkisten auf der Seite, offen nach vorne – als Lowboard unter der Projektionsfläche oder als Regalwand.',
   defaultName: 'Obstkisten',
+  storage(p) {
+    const { cols, rows, cw, ch, cd } = crateGrid(p);
+    return { kind: 'shelf', liters: storageLiters(cols * (cw - 0.035), cd - 0.018, rows * (ch - 0.035)) };
+  },
   wallGap: 0.01,
   variants: [
     { group: 'Stapel', label: 'Lowboard 4 × 1', params: { cols: 4, rows: 1 } },

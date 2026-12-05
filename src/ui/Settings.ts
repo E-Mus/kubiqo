@@ -4,8 +4,16 @@
 import { h, icon } from './dom';
 import { I } from './icons';
 import { THEME_OPTIONS, setThemeChoice, themeChoice } from './theme';
+import type { WorkspaceStorageStatus } from '../core/workspaceStorage';
 
-export function openSettings() {
+function storageDescription(status: WorkspaceStorageStatus) {
+  if (status.problem === 'conflict') return 'Ein anderer Tab hat Projekte gespeichert. Sichere den aktuellen Arbeitsstand vor dem Neuladen.';
+  if (status.backend === 'memory') return 'Der Browserspeicher ist nicht verfügbar. Sichere deine Projekte als JSON.';
+  if (status.backend === 'localStorage') return 'Die Projekte liegen im lokalen Ersatzspeicher dieses Browsers.';
+  return status.permanent ? 'IndexedDB · Dauerhafter Browserspeicher gewährt.' : 'IndexedDB · Speicher vom Browser verwaltet.';
+}
+
+export function openSettings(storage: WorkspaceStorageStatus) {
   const overlay = h('div', { class: 'modal-backdrop', onclick: (e: Event) => { if (e.target === overlay) close(); } });
   const close = () => { overlay.remove(); window.removeEventListener('keydown', esc, true); };
   const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
@@ -27,6 +35,12 @@ export function openSettings() {
     h('div', { class: 'modal-body' },
       h('fieldset', { class: 'theme-options' }, h('legend', null, 'Erscheinungsbild'), ...options),
       h('p', { class: 'hint' }, 'Gilt für dieses Gerät und alle Projekte. Die 3D-Ansicht behält ihr Tageslicht.'),
+      h('fieldset', { class: 'theme-options' },
+        h('legend', null, 'Projektspeicher'),
+        h('p', { class: 'small' }, storageDescription(storage)),
+        storage.backupAt && h('p', { class: 'hint' },
+          `Letzter Sicherungsexport am ${new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium' }).format(storage.backupAt)}.`),
+      ),
     ),
   ));
   document.body.append(overlay);

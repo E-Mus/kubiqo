@@ -91,7 +91,7 @@ export function numberField(label: string, value: number, unit: Unit, o: NumberO
 }
 
 export function selectField(label: string, value: string, options: { value: string; label: string }[], onChange: (v: string) => void, o: { assumption?: boolean; hint?: string } = {}) {
-  const sel = h('select', { class: 'sel', onchange: (e: Event) => onChange((e.target as HTMLSelectElement).value) }, ...options.map((op) => h('option', { value: op.value, selected: op.value === value }, op.label)));
+  const sel = h('select', { class: 'sel', 'aria-label': label, onchange: (e: Event) => onChange((e.target as HTMLSelectElement).value) }, ...options.map((op) => h('option', { value: op.value, selected: op.value === value }, op.label)));
   return h('div', { class: 'field' }, h('label', { class: 'field-label' + (o.assumption ? ' assumption' : ''), title: o.hint ?? '' }, label, o.assumption ? h('span', { class: 'badge-a' }, 'A') : null), sel);
 }
 

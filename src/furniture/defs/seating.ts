@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Params } from '../../core/types';
 import type { Anchor, FurnitureDef } from '../types';
-import { num, str } from '../types';
+import { bool, num, storageLiters, str } from '../types';
 
 export const FABRICS = [
   { value: 'fabric_boucle', label: 'Bouclé creme' },
@@ -62,6 +62,7 @@ export const couch: FurnitureDef = {
   description: 'Modulare, tiefe Couch – gerade, als L mit Ottomane oder als U mit Ottomanen auf beiden Seiten. Weiche Stoffe: Bouclé, Teddy, Fleece.',
   defaultName: 'Couch',
   wallGap: 0.02,
+  placement: { zone: 'wall', backToWall: true, avoid: ['radiator'], priority: 80, companions: [{ type: 'coffeeTable', anchor: 'frontCenter', gap: 0.24, optional: true }] },
   variants: [
     { group: 'Form', label: 'Gerade 200', params: { shape: 'straight', width: 2.0, depth: 0.98 } },
     { group: 'Form', label: 'Gerade 240 tief', params: { shape: 'straight', width: 2.4, depth: 1.1 } },
@@ -89,6 +90,8 @@ export const couch: FurnitureDef = {
     { showIf: (p) => str(p, 'shape') !== 'straight', key: 'chaiseLength', label: 'Ottomane Länge', type: 'number', unit: 'cm', min: 1.2, max: 2.4, step: 0.01, default: 1.6, group: 'Form' },
     { showIf: (p) => str(p, 'shape') === 'U', key: 'chaiseLength2', label: 'Zweite Ottomane Länge (U)', type: 'number', unit: 'cm', min: 1.0, max: 2.1, step: 0.01, default: 1.6, group: 'Form', hint: 'Nur bei U-Form: Länge der Ottomane auf der anderen Seite' },
     { showIf: (p) => str(p, 'shape') !== 'straight', key: 'chaiseWidth', label: 'Ottomane Breite', type: 'number', unit: 'cm', min: 0.7, max: 1.5, step: 0.01, default: 0.95, group: 'Form' },
+    { showIf: (p) => str(p, 'shape') !== 'straight', key: 'chaiseStorage', label: 'Bettkasten unter Ottomane', type: 'boolean',
+      default: false, group: 'Form', hint: 'Geschätztes Innenvolumen für den Variantenbericht' },
     { key: 'arms', label: 'Armlehnen', type: 'select', default: 'slim', group: 'Form', options: [{ value: 'none', label: 'Keine' }, { value: 'slim', label: 'Schmal' }, { value: 'wide', label: 'Breit' }, { value: 'custom', label: 'Eigene Maße' }] },
     { key: 'armLeft', label: 'Armlehne links', type: 'number', unit: 'cm', min: 0, max: 0.35, step: 0.01, default: 0.17, group: 'Form', showIf: (p) => str(p, 'arms') === 'custom' },
     { key: 'armRight', label: 'Armlehne rechts', type: 'number', unit: 'cm', min: 0, max: 0.35, step: 0.01, default: 0.17, group: 'Form', showIf: (p) => str(p, 'arms') === 'custom' },
@@ -101,6 +104,13 @@ export const couch: FurnitureDef = {
     },
   ],
 
+  storage(p) {
+    const geometry = couchGeometry(p);
+    const chaise = geometry.chaises.find(({ side }) => side === geometry.cs);
+    if (!bool(p, 'chaiseStorage') || !chaise) return { kind: 'closed', liters: 0 };
+    const arm = chaise.side === -1 ? geometry.armL : geometry.armR;
+    return { kind: 'closed', liters: storageLiters(chaise.x1 - chaise.x0 - arm - 0.09, chaise.cl - geometry.backD - 0.1, num(p, 'seatHeight') - 0.21) };
+  },
   summary(p) {
     const g = couchGeometry(p);
     const cm = (m: number) => `${Math.round(m * 100)} cm`;
@@ -220,6 +230,7 @@ export const couch: FurnitureDef = {
 };
 
 export const armchair: FurnitureDef = {
+  placement: { zone: 'free', prefer: ['facingDoor'], priority: 47 },
   type: 'armchair',
   label: 'Sessel',
   category: 'Wohnen',

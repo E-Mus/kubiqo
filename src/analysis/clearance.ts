@@ -9,9 +9,15 @@ import type { V2 } from '../core/types';
 import { pointInPolygon } from '../core/math2d';
 import type { ResolvedRoom } from '../config/room';
 import type { WorldBox } from '../collision/collision';
+import { ceilingAt } from '../room/construction';
 
 export const CELL = 0.05;
 export const OBSTACLE_MAX_Y = 1.0;
+
+export function blocksClearance(box: WorldBox): boolean {
+  // Bürostühle sind beweglich, Vorhänge sind weich.
+  return box.yMin < OBSTACLE_MAX_Y && box.yMax >= 0.03 && box.type !== 'officeChair' && box.tag !== 'Vorhang';
+}
 
 export interface ClearanceGrid {
   nx: number;
@@ -28,7 +34,7 @@ export interface ClearanceGrid {
   start: number;
 }
 
-export function buildClearance(room: ResolvedRoom, boxes: WorldBox[], start: V2): ClearanceGrid {
+export function buildClearance(room: ResolvedRoom, boxes: WorldBox[], start: V2, headroom = 0): ClearanceGrid {
   const b = room.bounds;
   const x0 = b.minX, z0 = b.minZ;
   const nx = Math.ceil((b.maxX - b.minX) / CELL), nz = Math.ceil((b.maxZ - b.minZ) / CELL);
@@ -38,13 +44,11 @@ export function buildClearance(room: ResolvedRoom, boxes: WorldBox[], start: V2)
     const p: V2 = [x0 + (i + 0.5) * CELL, z0 + (j + 0.5) * CELL];
     const k = j * nx + i;
     inside[k] = pointInPolygon(p, room.polygon) ? 1 : 0;
-    if (!inside[k]) blocked[k] = 1;
+    if (!inside[k] || (headroom > 0 && room.roofPlanes.length && ceilingAt(room, p) < headroom)) blocked[k] = 1;
   }
   // Hindernisse rastern
   for (const bx of boxes) {
-    if (bx.yMin >= OBSTACLE_MAX_Y || bx.yMax < 0.03) continue;
-    // Bürostühle sind beweglich und blockieren keine Wege
-    if (bx.type === 'officeChair' || bx.tag === 'Vorhang') continue; // Vorhänge sind weich
+    if (!blocksClearance(bx)) continue;
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (const c of bx.corners) { minX = Math.min(minX, c[0]); maxX = Math.max(maxX, c[0]); minZ = Math.min(minZ, c[1]); maxZ = Math.max(maxZ, c[1]); }
     const i0 = Math.max(0, Math.floor((minX - x0) / CELL)), i1 = Math.min(nx - 1, Math.floor((maxX - x0) / CELL));
@@ -130,6 +134,7 @@ export interface TargetResult {
   width: number;
   reachable: boolean;
   path: V2[];
+  bottleneck?: V2;
   itemId?: string;
   need?: number;
 }
@@ -145,16 +150,23 @@ export function evaluateTarget(g: ClearanceGrid, label: string, pos: V2, radius 
     if (g.reach[k] > bestV) { bestV = g.reach[k]; best = k; }
   }
   const path: V2[] = [];
+  let bottleneck: V2 | undefined;
   if (best >= 0 && bestV >= 0) {
     let k = best, guard = 0;
+    let narrowest = Infinity;
     while (k >= 0 && guard++ < 20000) {
-      path.push([g.x0 + ((k % g.nx) + 0.5) * CELL, g.z0 + (Math.floor(k / g.nx) + 0.5) * CELL]);
+      const point: V2 = [g.x0 + ((k % g.nx) + 0.5) * CELL, g.z0 + (Math.floor(k / g.nx) + 0.5) * CELL];
+      path.push(point);
+      if (g.dist[k] < narrowest) {
+        narrowest = g.dist[k];
+        bottleneck = point;
+      }
       k = g.parent[k];
     }
     path.reverse();
   }
   const width = bestV > 0 ? Math.min(2, bestV * 2 + CELL) : 0;
-  return { label, pos, width, reachable: bestV > 0.1, path, itemId };
+  return { label, pos, width, reachable: bestV > 0.1, path, bottleneck, itemId };
 }
 
 export function freeArea(g: ClearanceGrid): number {

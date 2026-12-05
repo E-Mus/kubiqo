@@ -9,10 +9,12 @@ const boot = new Loader();
 async function start() {
   await boot.step(0.2, 'Programm wird geladen …');
   // Die App lädt als eigener Baustein, damit der Ladebildschirm sofort erscheint
-  const { App } = await import('./ui/App');
+  const [{ App }, { openWorkspaceStorage }] = await Promise.all([import('./ui/App'), import('./core/workspaceStorage')]);
+  await boot.step(0.35, 'Projekte werden geladen …');
+  const opened = await openWorkspaceStorage();
   await boot.step(0.5, 'Raum und Möbel werden aufgebaut …');
   const root = document.getElementById('app')!;
-  const app = new App(root, boot);
+  const app = new App(root, opened, boot);
   // für Kamerafahrten (Showcase-Video) und Debugging
   (window as unknown as { wgApp: typeof app }).wgApp = app;
   await boot.step(0.8, 'Materialien und Schatten werden vorbereitet …');
