@@ -2,6 +2,7 @@ import { DEFAULT_SETTINGS } from '../config/defaults';
 import { hasEditableContour, resolveRoom, type ProjectOpening, type RoomConfig } from '../config/room';
 import { EXAMPLE_PROJECTS, removeObsoleteWgExampleVariant } from '../projects/examples';
 import { mergeRoom, normalizePlan, storage, uid, type SavedVariant } from './store';
+import { PROJECT_STORAGE_KEY } from './storageKeys';
 import type { PlanState, Settings, V2 } from './types';
 import { add, bbox, cross, dist, distPointSegment, dot, mul, norm, raySegment, signedArea, sub } from './math2d';
 
@@ -59,7 +60,6 @@ export const PROJECT_LIMITS = {
   minSide: 100, maxSide: 1500, minHeight: 180, maxHeight: 600,
   maxOpenings: 16, openingEdge: 8, minOpeningGap: 12, minHeadroom: 8,
 };
-export const PROJECT_STORAGE_KEY = 'roomplanner.projects.v1';
 
 export function projectPolygon(setup: ProjectSetup): V2[] {
   const { width, length } = setup;

@@ -3,7 +3,7 @@
  * keine Cookies, kein Tracking, keine externen Inhalte, Projekte nur im localStorage des Browsers.
  */
 import { LEGAL } from '../config/legal';
-import { PROJECT_STORAGE_KEY } from '../core/projects';
+import { PROJECT_STORAGE_KEY } from '../core/storageKeys';
 import { THEME_STORAGE_KEY } from './theme';
 import { h, icon } from './dom';
 import { I } from './icons';
@@ -12,12 +12,15 @@ export type LegalPage = 'impressum' | 'datenschutz';
 
 const missing = (value: string, label: string) => value.trim() || `[${label} fehlt]`;
 
+function email() {
+  const value = LEGAL.email.trim();
+  return h('p', null, 'E-Mail: ', value ? h('a', { href: `mailto:${value}` }, value) : '[E-Mail fehlt]');
+}
+
 function address() {
   return [
     h('p', null, missing(LEGAL.name, 'Name'), h('br'), missing(LEGAL.street, 'Straße'), h('br'), missing(LEGAL.city, 'PLZ und Ort')),
-    h('p', null, 'E-Mail: ', LEGAL.email.trim()
-      ? h('a', { href: `mailto:${LEGAL.email.trim()}` }, LEGAL.email.trim())
-      : '[E-Mail fehlt]'),
+    email(),
   ];
 }
 
@@ -36,7 +39,8 @@ function impressum() {
 
 function datenschutz() {
   return [
-    section('Verantwortlicher', ...address()),
+    section('Verantwortlicher', p(missing(LEGAL.name, 'Name')), email(),
+      h('button', { type: 'button', class: 'link-btn', onclick: () => openLegal('impressum') }, 'Anschrift im Impressum')),
     section('Kurz gesagt',
       p('kubiqo läuft vollständig in deinem Browser. Ich erhebe selbst keine personenbezogenen Daten. Es gibt keine Cookies, kein Tracking, keine Analyse-Werkzeuge, keine Konten und keine Inhalte von fremden Servern wie Schriften oder Karten.'),
     ),
